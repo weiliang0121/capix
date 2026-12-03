@@ -187,6 +187,8 @@ export interface ModelHttpConfiguration {
 
 export interface ChatCompletionsConfiguration extends ModelHttpConfiguration {
   readonly thinking?: 'enabled' | 'disabled';
+  /** Chat reasoning_effort. Explicitly disabling thinking suppresses the wire member. */
+  readonly reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 }
 export interface AnthropicMessagesConfiguration extends ModelHttpConfiguration {
   /** Non-secret deployment and account scope allocated by the host for continuation. */

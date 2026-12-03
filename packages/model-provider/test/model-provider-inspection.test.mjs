@@ -331,3 +331,55 @@ test('larger requests retain the independent 2 MiB reply, feedback and exchange 
   assert.equal(requireModelRequest(request), request);
   assert.ok(provider.inspectRequest(request).requestBytes > limit);
 });
+
+test('Chat reasoning effort is fixed at construction and contributes only its actual wire bytes', async () => {
+  const request = { messages: [{ role: 'user', content: '一个问题' }] };
+  const reservation = { feedback: [], contextGrowthBytes: 32 };
+  for (const thinking of [undefined, 'enabled', 'disabled']) {
+    const base = new ChatCompletionsProvider(configuration(() => assert.fail('inspection must not send'), { thinking }));
+    for (const reasoningEffort of [undefined, 'low', 'medium', 'high', 'xhigh', 'max']) {
+      let sent;
+      const config = configuration(
+        async (_url, init) => {
+          sent = init.body;
+          return completed();
+        },
+        { thinking, reasoningEffort },
+      );
+      const provider = new ChatCompletionsProvider(config);
+      config.reasoningEffort = 'changed';
+      const expectedEffort = thinking === 'disabled' ? undefined : reasoningEffort;
+      const growth = expectedEffort === undefined ? 0 : Buffer.byteLength(',"reasoning_effort":' + JSON.stringify(expectedEffort));
+      const inspection = provider.inspectRequest(request);
+      assert.equal(inspection.requestBytes, base.inspectRequest(request).requestBytes);
+      assert.equal(inspection.wireBytes, base.inspectRequest(request).wireBytes + growth);
+      assert.equal(provider.reserveWireBytes(request, reservation), base.reserveWireBytes(request, reservation) + growth);
+      await provider.complete(request);
+      assert.equal(Buffer.byteLength(sent), inspection.wireBytes);
+      const body = JSON.parse(sent);
+      assert.equal(body.reasoning_effort, expectedEffort);
+      assert.deepEqual(body.thinking, thinking === undefined ? undefined : { type: thinking });
+    }
+  }
+  for (const reasoningEffort of [null, '', 7, 'unknown']) assert.throws(() => new ChatCompletionsProvider(configuration(() => assert.fail('invalid setting'), { reasoningEffort })), { code: 'CONFIGURATION' });
+});
+
+test('the Chat wire budget includes reasoning effort before any attempt and retries reuse its exact body', async () => {
+  const request = { messages: [{ role: 'user', content: 'Hi' }] };
+  const bodies = [];
+  const config = configuration(
+    async (_url, init) => {
+      bodies.push(init.body);
+      return bodies.length === 1 ? new Response(null, { status: 503 }) : completed();
+    },
+    { reasoningEffort: 'high', retry: { maxAttempts: 2, delayMs: 0 } },
+  );
+  const bytes = new ChatCompletionsProvider(config).inspectRequest(request).wireBytes;
+  await assert.rejects(new ChatCompletionsProvider({ ...config, maxWireRequestBytes: bytes - 1 }).complete(request), (error) => error instanceof ProviderRequestLimitError && error.metric === 'wireBytes' && error.bytes === bytes && error.limit === bytes - 1);
+  assert.equal(bodies.length, 0);
+  await new ChatCompletionsProvider({ ...config, maxWireRequestBytes: bytes }).complete(request);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0], bodies[1]);
+  assert.equal(Buffer.byteLength(bodies[0]), bytes);
+  assert.equal(JSON.parse(bodies[1]).reasoning_effort, 'high');
+});
