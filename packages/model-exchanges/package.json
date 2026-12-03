@@ -1,6 +1,6 @@
 {
   "name": "@weiliang0121/capix-model-exchanges",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": false,
   "type": "module",
   "exports": {
