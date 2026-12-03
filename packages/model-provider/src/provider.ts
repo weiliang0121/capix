@@ -8,12 +8,14 @@ import type { ChatCompletionsConfiguration, ChatCompletionsReply, ModelControls,
 
 /** Chat Completions wire protocol, including replay of provider-specific reasoning. */
 export class ChatCompletionsProvider implements ModelProvider {
-  readonly #configuration: Pick<ChatCompletionsConfiguration, 'model' | 'thinking'>;
+  readonly #configuration: Pick<ChatCompletionsConfiguration, 'model' | 'thinking' | 'reasoningEffort'>;
   readonly #transport: ModelHttpTransport<ChatCompletionsReply>;
 
   constructor(configuration: ChatCompletionsConfiguration) {
-    if (configuration.thinking !== undefined && !['enabled', 'disabled'].includes(configuration.thinking)) throw new ProviderError('CONFIGURATION', 'Unsupported thinking setting');
-    this.#configuration = Object.freeze({ model: configuration.model, thinking: configuration.thinking });
+    const { model, thinking, reasoningEffort } = configuration;
+    if (thinking !== undefined && !['enabled', 'disabled'].includes(thinking)) throw new ProviderError('CONFIGURATION', 'Unsupported thinking setting');
+    if (reasoningEffort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(reasoningEffort)) throw new ProviderError('CONFIGURATION', 'Unsupported reasoning effort setting');
+    this.#configuration = Object.freeze({ model, thinking, reasoningEffort: thinking === 'disabled' ? undefined : reasoningEffort });
     this.#transport = new ModelHttpTransport(configuration, {
       format: 'chat-completions',
       headers: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
@@ -37,7 +39,7 @@ export class ChatCompletionsProvider implements ModelProvider {
     const messages = encodeMessages(request);
     const tools = request.tools?.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }));
     const choice = request.toolChoice;
-    const body = JSON.stringify({ model: this.#configuration.model, messages, stream, ...(tools ? { tools } : {}), ...(choice === undefined ? {} : { tool_choice: typeof choice === 'string' ? choice : { type: 'function', function: { name: choice.name } } }), ...(stream ? { stream_options: { include_usage: true } } : {}), ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }), ...(request.temperature === undefined ? {} : { temperature: request.temperature }), ...(request.responseFormat === undefined ? {} : { response_format: { type: request.responseFormat } }), ...(this.#configuration.thinking === undefined ? {} : { thinking: { type: this.#configuration.thinking } }) });
+    const body = JSON.stringify({ model: this.#configuration.model, messages, stream, ...(tools ? { tools } : {}), ...(choice === undefined ? {} : { tool_choice: typeof choice === 'string' ? choice : { type: 'function', function: { name: choice.name } } }), ...(stream ? { stream_options: { include_usage: true } } : {}), ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }), ...(request.temperature === undefined ? {} : { temperature: request.temperature }), ...(request.responseFormat === undefined ? {} : { response_format: { type: request.responseFormat } }), ...(this.#configuration.thinking === undefined ? {} : { thinking: { type: this.#configuration.thinking } }), reasoning_effort: this.#configuration.reasoningEffort });
     return body;
   }
 }
