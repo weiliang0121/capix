@@ -1,5 +1,13 @@
 # @weiliang0121/capix-tool
 
+## 0.12.4
+
+### Patch Changes
+
+- Updated dependencies [1c2e673]
+  - @weiliang0121/capix-model-provider@0.13.0
+  - @weiliang0121/capix-model-exchanges@0.9.2
+
 ## 0.12.3
 
 ### Patch Changes
