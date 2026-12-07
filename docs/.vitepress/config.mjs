@@ -151,7 +151,7 @@ export default defineConfig({
     darkModeSwitchTitle: '切换深色',
   },
   markdown: {
-    theme: { light: 'github-light', dark: 'github-dark-default' },
+    theme: { light: 'github-light', dark: 'tokyo-night' },
     codeCopyButtonTitle: '复制代码',
     config(md) {
       const fence = md.renderer.rules.fence;

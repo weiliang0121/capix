@@ -66,7 +66,7 @@ onBeforeUnmount(() => {
     <div class="composition-stage">
       <div ref="surface" class="composition-scene" :class="{ 'scene-ready': status === 'ready' }">
         <div class="composition-description" :class="{ 'visually-hidden': status === 'ready' }">
-          <p>镜头沿悬浮的星体侧面连续绕行、拉远，逐渐揭示下方波动的曲面。同一批星体落下、展开，逐渐组成太阳系。镜头绕行升高，显出银灰星体、细虚线轨道与下方的石墨黑引力曲面，最后停下来观看它们持续运行。可以暂停或重播这次组合。</p>
+          <p>镜头沿悬浮的星体侧面连续绕行、拉远，逐渐揭示下方波动的曲面。同一批星体落下、展开，逐渐组成太阳系。镜头绕行升高，显出青绿与靛蓝的星体、发光的中心、细虚线轨道与下方的深蓝引力曲面，最后停下来观看它们持续运行。可以暂停或重播这次组合。</p>
           <p>这段固定编排展示能力逐层组合的关系，不代表真实天体尺度或框架执行轨迹。</p>
         </div>
       </div>

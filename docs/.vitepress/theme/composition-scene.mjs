@@ -112,9 +112,9 @@ export function createCompositionScene(host, callbacks) {
     return value;
   }
   function textureColor(name, x, y, z) {
-    // All bodies belong to one graphite/platinum material family. Broad mineral bands
-    // reveal rotation without introducing a second, astronomical colour vocabulary.
-    const tones = { sun: 0xababab, mercury: 0x888888, venus: 0xc6c6c6, earth: 0x969696, moon: 0xd4d4d4, mars: 0x777777, phobos: 0xaaaaaa, jupiter: 0xb0b0b0, io: 0xe0e0e0, europa: 0x929292, saturn: 0xbdbdbd, titan: 0x858585, uranus: 0xd0d0d0, neptune: 0x727272, triton: 0xc4c4c4 };
+    // All bodies share the site's cool slate family with teal and indigo signals. Broad
+    // mineral bands reveal rotation without introducing an astronomical colour vocabulary.
+    const tones = { sun: 0x8fe9d4, mercury: 0x8a93a6, venus: 0xc9d2e6, earth: 0x6fd9c4, moon: 0xd4dae6, mars: 0x8c98ff, phobos: 0xaab2c8, jupiter: 0xa9b4ff, io: 0xe0e6f5, europa: 0x8fa0b8, saturn: 0xb8c4dc, titan: 0x7fd6c6, uranus: 0x9fe8dc, neptune: 0x6676ee, triton: 0xc4cce0 };
     const grain = Math.sin(x * 29 + y * 17) * Math.sin(y * 23 - z * 19);
     const band = Math.sin(z * 13 + Math.sin(x * 3 + y * 2) * 0.45);
     color.setHex(tones[name]).multiplyScalar(0.96 + band * 0.045 + grain * 0.012);
@@ -130,8 +130,27 @@ export function createCompositionScene(host, callbacks) {
     }
     shape.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const gas = ['sun', 'jupiter', 'saturn', 'uranus', 'neptune', 'venus', 'titan'].includes(spec.name);
-    const surface = material(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: gas ? 0.52 : 0.68, metalness: gas ? 0.24 : 0.12 }));
+    const surface = material(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: gas ? 0.52 : 0.68, metalness: gas ? 0.24 : 0.12, ...(spec.name === 'sun' ? { emissive: 0x2fb89c, emissiveIntensity: 0.4 } : {}) }));
     return new THREE.Mesh(shape, surface);
+  }
+  function makeHalo(radius) {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(94, 242, 208, 0.55)');
+    gradient.addColorStop(0.28, 'rgba(94, 242, 208, 0.2)');
+    gradient.addColorStop(0.6, 'rgba(124, 140, 255, 0.08)');
+    gradient.addColorStop(1, 'rgba(124, 140, 255, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, size, size);
+    const texture = material(new THREE.CanvasTexture(canvas));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const halo = new THREE.Sprite(material(new THREE.SpriteMaterial({ map: texture, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })));
+    halo.scale.setScalar(radius * 9);
+    return halo;
   }
   function build() {
     for (let index = 0; index < specs.length; index++) {
@@ -169,6 +188,11 @@ export function createCompositionScene(host, callbacks) {
         child.material.transparent = true;
         child.renderOrder = 10;
       });
+      if (spec.name === 'sun') {
+        const halo = makeHalo(spec.radius);
+        halo.renderOrder = 9;
+        root.add(halo);
+      }
       bodies.push({ root, sphere });
     }
     buildField();
@@ -179,11 +203,11 @@ export function createCompositionScene(host, callbacks) {
       formationAngles.push(Math.atan2(position.y, position.x));
       if (spec.parent >= 0) buildOrbitGuide(index, spec.parent === 0);
     }
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x171717, 0.18));
+    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x0b1022, 0.22));
     const key = new THREE.DirectionalLight(0xffffff, 1.25);
     key.position.set(-4, -5, 8);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.3);
+    const fill = new THREE.DirectionalLight(0x7c8cff, 0.75);
     fill.position.set(5, 3, 4);
     scene.add(fill);
     camera.up.set(0, 0, 1);
@@ -207,7 +231,7 @@ export function createCompositionScene(host, callbacks) {
   function buildEnvironment() {
     // Broad softboxes give the rough surfaces a continuous highlight instead of extra coats.
     const studio = new THREE.Scene();
-    studio.background = new THREE.Color(0x171717);
+    studio.background = new THREE.Color(0x0e1220);
     const panel = new THREE.PlaneGeometry(1, 1);
     const lights = [];
     let generator;
@@ -215,8 +239,8 @@ export function createCompositionScene(host, callbacks) {
       generator = new THREE.PMREMGenerator(renderer);
       for (const [x, y, z, w, h, tint, intensity] of [
         [-4, -5, 6, 6, 7, 0xffffff, 4],
-        [5, 2, 4, 4, 6, 0xffffff, 2],
-        [-1, 5, 2, 5, 3, 0xffffff, 1.5],
+        [5, 2, 4, 4, 6, 0x7c8cff, 2.4],
+        [-1, 5, 2, 5, 3, 0x5ef2d0, 1.8],
       ]) {
         const surface = new THREE.MeshBasicMaterial({ color: new THREE.Color(tint).multiplyScalar(intensity), side: THREE.DoubleSide });
         lights.push(surface);
@@ -248,8 +272,8 @@ export function createCompositionScene(host, callbacks) {
       membraneColors.set([1, 1, 1, fade], index * 4);
     }
     membrane.setAttribute('color', new THREE.BufferAttribute(membraneColors, 4));
-    fieldSurface = new THREE.Mesh(membrane, material(new THREE.MeshStandardMaterial({ color: 0x292929, emissive: 0x080808, emissiveIntensity: 0.12, roughness: 0.6, metalness: 0.16, transparent: true, opacity: 0, vertexColors: true, side: THREE.DoubleSide, depthWrite: false })));
-    fieldRim = new THREE.DirectionalLight(0xffffff, 0.55);
+    fieldSurface = new THREE.Mesh(membrane, material(new THREE.MeshStandardMaterial({ color: 0x18213a, emissive: 0x0c1a3a, emissiveIntensity: 0.45, roughness: 0.6, metalness: 0.16, transparent: true, opacity: 0, vertexColors: true, side: THREE.DoubleSide, depthWrite: false })));
+    fieldRim = new THREE.DirectionalLight(0x5ef2d0, 0.55);
     fieldRim.position.set(-2, 4, 2.2);
     scene.add(fieldRim);
     fieldSurface.frustumCulled = false;
@@ -282,7 +306,7 @@ export function createCompositionScene(host, callbacks) {
     shape.setAttribute('position', fieldAttribute);
     shape.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     shape.setIndex(indices);
-    const surface = material(new THREE.LineBasicMaterial({ color: 0x858585, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    const surface = material(new THREE.LineBasicMaterial({ color: 0x5ef2d0, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
     fieldGrid = new THREE.LineSegments(shape, surface);
     fieldGrid.frustumCulled = false;
     fieldGrid.renderOrder = 1;
@@ -294,13 +318,13 @@ export function createCompositionScene(host, callbacks) {
     const attribute = new THREE.Float32BufferAttribute(new Float32Array((segments + 1) * 3), 3);
     attribute.setUsage(THREE.DynamicDrawUsage);
     shape.setAttribute('position', attribute);
-    const surface = material(new THREE.LineDashedMaterial({ color: 0xa1a1a1, transparent: true, opacity: 0, dashSize: major ? 0.055 : 0.022, gapSize: major ? 0.065 : 0.026, depthWrite: false, toneMapped: false }));
+    const surface = material(new THREE.LineDashedMaterial({ color: major ? 0x5ef2d0 : 0x9aa6ff, transparent: true, opacity: 0, dashSize: major ? 0.055 : 0.022, gapSize: major ? 0.065 : 0.026, depthWrite: false, toneMapped: false }));
     const object = new THREE.Line(shape, surface);
     object.visible = false;
     object.frustumCulled = false;
     object.renderOrder = 2;
     scene.add(object);
-    orbitGuides.push({ index, segments, object, attribute, opacity: major ? 0.25 : 0.2 });
+    orbitGuides.push({ index, segments, object, attribute, opacity: major ? 0.42 : 0.34 });
   }
   function orbitalPose(index, seconds, output) {
     const spec = specs[index];
@@ -405,7 +429,7 @@ export function createCompositionScene(host, callbacks) {
     const revealed = ease(clamp((seconds - fieldRevealStart) / fieldRevealDuration));
     fieldGrid.visible = revealed > 0;
     const organized = smooth(clamp((seconds - releaseStart) / formationDuration));
-    fieldGrid.material.opacity = THREE.MathUtils.lerp(0.22, 0.09, organized) * revealed;
+    fieldGrid.material.opacity = THREE.MathUtils.lerp(0.3, 0.16, organized) * revealed;
     fieldSurface.visible = revealed > 0;
     fieldRim.intensity = THREE.MathUtils.lerp(0.55, 1.2, organized);
     fieldSurface.material.opacity = THREE.MathUtils.lerp(0.6, 0.5, organized) * revealed;
@@ -521,7 +545,7 @@ export function createCompositionScene(host, callbacks) {
     activityChanged();
   }
   function setTheme() {
-    // The neutral illustration keeps the same black stage in either document theme.
+    // The illustration keeps the same dark stage in either document theme.
     requestRender();
   }
   function fail(event) {

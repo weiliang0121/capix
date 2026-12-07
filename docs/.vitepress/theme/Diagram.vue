@@ -63,45 +63,64 @@ async function render() {
   try {
     const { default: mermaid } = await import('mermaid');
     const theme = { theme: 'base', look: 'classic' };
+    const ink = dark ? '#e6eaf2' : '#0b0d12';
+    const muted = dark ? '#9aa1ad' : '#5b6270';
+    const surface = dark ? '#131722' : '#ffffff';
+    const raised = dark ? '#1a1f2c' : '#f3f5f9';
+    const stroke = dark ? '#3a4456' : '#c3c9d4';
+    const signal = dark ? '#4fd1b5' : '#0a8f7a';
+    const canvas = dark ? '#0e1016' : '#ffffff';
     mermaid.initialize({
       ...theme,
       startOnLoad: false,
       securityLevel: 'strict',
       // SVG text keeps measured labels independent of the document's paragraph styles.
       htmlLabels: false,
-      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
       themeVariables: {
         darkMode: dark,
-        background: dark ? '#171717' : '#ffffff',
-        primaryColor: dark ? '#171717' : '#ffffff',
-        primaryTextColor: dark ? '#fafafa' : '#0a0a0a',
-        primaryBorderColor: dark ? '#737373' : '#a1a1a1',
-        secondaryColor: dark ? '#262626' : '#f5f5f5',
-        tertiaryColor: dark ? '#262626' : '#f5f5f5',
-        lineColor: '#737373',
-        textColor: dark ? '#fafafa' : '#0a0a0a',
-        clusterBkg: dark ? '#262626' : '#f5f5f5',
-        clusterBorder: dark ? '#404040' : '#d4d4d4',
-        edgeLabelBackground: dark ? '#171717' : '#ffffff',
-        actorBkg: dark ? '#171717' : '#ffffff',
-        actorBorder: dark ? '#737373' : '#a1a1a1',
-        actorTextColor: dark ? '#fafafa' : '#0a0a0a',
-        actorLineColor: dark ? '#525252' : '#a1a1a1',
-        signalColor: dark ? '#d4d4d4' : '#525252',
-        signalTextColor: dark ? '#fafafa' : '#0a0a0a',
-        labelBoxBkgColor: dark ? '#262626' : '#f5f5f5',
-        labelBoxBorderColor: dark ? '#525252' : '#d4d4d4',
-        labelTextColor: dark ? '#fafafa' : '#0a0a0a',
-        loopTextColor: dark ? '#fafafa' : '#0a0a0a',
-        activationBkgColor: dark ? '#404040' : '#e5e5e5',
-        activationBorderColor: '#737373',
-        noteBkgColor: dark ? '#262626' : '#f5f5f5',
-        noteBorderColor: dark ? '#525252' : '#a1a1a1',
-        noteTextColor: dark ? '#fafafa' : '#0a0a0a',
-        fontSize: '14px',
+        background: canvas,
+        primaryColor: surface,
+        primaryTextColor: ink,
+        primaryBorderColor: stroke,
+        secondaryColor: raised,
+        tertiaryColor: raised,
+        lineColor: signal,
+        textColor: ink,
+        clusterBkg: dark ? 'rgba(124, 140, 255, 0.05)' : 'rgba(79, 70, 229, 0.035)',
+        clusterBorder: stroke,
+        edgeLabelBackground: canvas,
+        actorBkg: surface,
+        actorBorder: stroke,
+        actorTextColor: ink,
+        actorLineColor: stroke,
+        signalColor: signal,
+        signalTextColor: ink,
+        labelBoxBkgColor: raised,
+        labelBoxBorderColor: stroke,
+        labelTextColor: muted,
+        loopTextColor: muted,
+        activationBkgColor: dark ? '#17332f' : '#d9f2ec',
+        activationBorderColor: signal,
+        noteBkgColor: raised,
+        noteBorderColor: stroke,
+        noteTextColor: muted,
+        fontSize: '13.5px',
       },
-      flowchart: { ...theme, useMaxWidth: false, curve: 'basis', nodeSpacing: 36, rankSpacing: 44, padding: 18 },
-      sequence: { ...theme, useMaxWidth: false, mirrorActors: false, actorFontSize: 14, messageFontSize: 14, noteFontSize: 13, actorMargin: 48, messageMargin: 36, wrap: true },
+      // Embedded in the SVG so the expanded image and the download keep the same look.
+      themeCSS: `
+        .node rect, .node polygon, .node circle, .node path, rect.actor { stroke-width: 1px; }
+        .nodeLabel, .node text, text.actor { font-weight: 500; }
+        .flowchart-link, .messageLine0, .messageLine1 { stroke-width: 1.2px; }
+        .edgeLabel text, .edgeLabel tspan, .messageText { font-size: 12px; fill: ${muted}; }
+        .edgeLabel rect, .edgeLabel .background, .labelBkg { fill: ${canvas}; opacity: 1; }
+        .cluster rect { stroke-dasharray: 4 4; stroke-width: 1px; }
+        .cluster text, .cluster-label text { font-size: 12px; fill: ${muted}; }
+        line.actor-line { stroke-dasharray: 3 4; }
+        .note { stroke-dasharray: 3 3; }
+      `,
+      flowchart: { ...theme, useMaxWidth: false, curve: 'basis', nodeSpacing: 40, rankSpacing: 48, padding: 16, wrappingWidth: 260 },
+      sequence: { ...theme, useMaxWidth: false, mirrorActors: false, actorFontSize: 13.5, messageFontSize: 12.5, noteFontSize: 12.5, actorMargin: 48, messageMargin: 38, wrap: true },
     });
     // DOM identity only: keep diagrams distinct without requiring HTTPS on LAN previews.
     const diagram = await mermaid.render(`capix-diagram-${diagramId}-${current}`, props.source);
@@ -112,9 +131,14 @@ async function render() {
       ?.split(/[\s,]+/)
       .map(Number);
     if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) throw new Error('无效的图示尺寸');
+    // Attributes, not CSS geometry, so every renderer of the exported SVG rounds the same boxes.
+    for (const shape of parsed.querySelectorAll('.node rect, rect.actor, .cluster rect, rect.note, rect.labelBox')) {
+      shape.setAttribute('rx', '8');
+      shape.setAttribute('ry', '8');
+    }
     width.value = box[2];
     height.value = box[3];
-    svg.value = diagram.svg;
+    svg.value = new XMLSerializer().serializeToString(parsed.documentElement);
     failure.value = '';
     await nextTick();
     fit();
@@ -188,7 +212,7 @@ watch([() => props.source, isDark], render);
 .capix-diagram {
   margin: 28px 0;
   border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--capix-card);
   overflow: hidden;
 }
@@ -198,8 +222,8 @@ watch([() => props.source, isDark], render);
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 48px;
-  padding: 8px 16px;
+  min-height: 40px;
+  padding: 4px 10px 4px 16px;
   border-bottom: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-soft);
 }
@@ -207,13 +231,15 @@ watch([() => props.source, isDark], render);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.08em;
   color: var(--vp-c-text-2);
 }
 .capix-diagram-mark {
   color: var(--vp-c-brand-1);
-  font-size: 20px;
+  font-size: 13px;
 }
 .capix-diagram-controls {
   display: flex;
@@ -253,10 +279,32 @@ watch([() => props.source, isDark], render);
 .capix-diagram-viewport {
   max-height: 75vh;
   min-height: 100px;
-  padding: 20px;
+  padding: 28px 20px;
   overflow: auto;
   background-image: radial-gradient(var(--vp-c-divider) 0.7px, transparent 0.7px);
-  background-size: 18px 18px;
+  background-size: 20px 20px;
+}
+.capix-diagram-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--capix-input) transparent;
+}
+.capix-diagram-viewport::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.capix-diagram-viewport::-webkit-scrollbar-track,
+.capix-diagram-viewport::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.capix-diagram-viewport::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: var(--capix-input);
+  background-clip: content-box;
+}
+.capix-diagram-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--capix-ring);
+  background-clip: content-box;
 }
 .capix-diagram-canvas {
   margin: 0 auto;
@@ -268,12 +316,17 @@ watch([() => props.source, isDark], render);
   max-width: none;
 }
 .capix-diagram-source {
+  margin: 0;
   border-top: 1px solid var(--vp-c-divider);
-  padding: 8px 16px;
+  padding: 6px 16px;
+  color: var(--vp-c-text-3);
+  font-size: 11.5px;
+}
+.capix-diagram-source[open] {
   color: var(--vp-c-text-2);
-  font-size: 12px;
 }
 .capix-diagram-source summary {
+  margin: 0;
   cursor: pointer;
 }
 .capix-diagram-hint {
