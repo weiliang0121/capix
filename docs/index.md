@@ -91,9 +91,9 @@ import CompositionVisual from './.vitepress/theme/CompositionVisual.vue';
   <div class="home-notes">
   <section class="home-section" aria-labelledby="psi">
     <p class="home-eyebrow">WORKBENCH</p>
-    <h2 id="psi">Psi · CAPiX 的开发工作台</h2>
-    <p>在本地项目里和开发 Agent 一起构建、测试自己的 CAPiX 智能体。体验版支持 Apple Silicon Mac（macOS 13 及以上），需自备模型 API Key。</p>
-    <a href="https://github.com/weiliang0121/psi-releases/tags">下载体验版 <span aria-hidden="true">↗</span></a>
+    <h2 id="psi">Psivi · CAPiX 的开发工作台</h2>
+    <p>在本地项目里和开发 Agent 一起构建、测试自己的 CAPiX 智能体。Mac 版支持 Apple Silicon（macOS 13 及以上），需自备模型 API Key。</p>
+    <a href="https://weiliang0121.github.io/psivi-releases/">访问 Psivi 官网 <span aria-hidden="true">↗</span></a>
   </section>
 
   <section class="home-section" aria-labelledby="creation-and-thanks">
