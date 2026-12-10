@@ -7,6 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { command, json, packages, registry } from './packages.mjs';
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const registryRequestMs = 15_000;
+const confirmationWindowMs = 5 * 60_000;
+const confirmationIntervalMs = 15_000;
 
 async function verifiedArchive(directory, entry) {
   const archive = resolve(directory, entry.file);
@@ -55,11 +58,16 @@ async function readBatch(directory) {
   return { entries: manifest.packages, prerequisites };
 }
 
-async function readMetadata(entry, request) {
-  const response = await request(`${registry}/${encodeURIComponent(entry.name)}`, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { accept: 'application/vnd.npm.install-v1+json' } });
+async function readRegistry(url, request, timeout, accept) {
+  const response = await request(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout), headers: { accept } });
   if (response.status === 404) return undefined;
-  assert.ok(response.ok, `Registry returned HTTP ${response.status} for ${entry.name}`);
-  const metadata = await response.json();
+  assert.ok(response.ok, `Registry returned HTTP ${response.status} for ${url}`);
+  return response.json();
+}
+
+async function readMetadata(entry, request) {
+  const metadata = await readRegistry(`${registry}/${encodeURIComponent(entry.name)}`, request, registryRequestMs, 'application/vnd.npm.install-v1+json');
+  if (metadata === undefined) return undefined;
   assert.equal(metadata.name, entry.name, 'Unexpected registry package');
   assert.ok(metadata.versions && typeof metadata.versions === 'object' && !Array.isArray(metadata.versions), 'Missing registry versions');
   return metadata;
@@ -81,24 +89,31 @@ function allowLatest(entry, metadata) {
   assert.ok(different >= 0 && target[different] > current[different], `Refusing to move latest from ${latest} to ${entry.version}: ${entry.name}`);
 }
 
-async function waitForVersion(entry, request, sleep) {
+async function waitForVersion(entry, request, sleep, now) {
+  const url = `${registry}/${encodeURIComponent(entry.name)}/${entry.version}`;
+  const deadline = now() + confirmationWindowMs;
   let lastReadError;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    if (attempt) await sleep(5000 * attempt);
-    let metadata;
+  for (let remaining = confirmationWindowMs; remaining > 0; remaining = deadline - now()) {
+    let version;
     try {
-      metadata = await readMetadata(entry, request);
+      version = await readRegistry(url, request, Math.min(registryRequestMs, Math.ceil(remaining)), 'application/json');
       lastReadError = undefined;
     } catch (error) {
       lastReadError = error;
-      continue;
     }
-    if (published(entry, metadata)) return;
+    if (version !== undefined) {
+      assert.equal(version?.name, entry.name, 'Unexpected registry package');
+      assert.equal(version.version, entry.version, 'Unexpected registry version');
+      assert.equal(version.dist?.integrity, entry.integrity, `Registry integrity mismatch: ${entry.name}@${entry.version}`);
+      return;
+    }
+    const untilDeadline = deadline - now();
+    if (untilDeadline > 0) await sleep(Math.min(confirmationIntervalMs, untilDeadline));
   }
-  throw new Error(`Could not confirm ${entry.name}@${entry.version} in the registry`, { cause: lastReadError });
+  throw new Error(`Could not confirm ${entry.name}@${entry.version} in the registry within ${confirmationWindowMs / 60_000} minutes; check the exact version before rerunning`, { cause: lastReadError });
 }
 
-export async function publishBatch(mode, directory, { request = fetch, run = command, sleep = delay } = {}) {
+export async function publishBatch(mode, directory, { request = fetch, run = command, sleep = delay, now = () => performance.now() } = {}) {
   assert.ok(['publish', 'verify'].includes(mode), 'Expected publish or verify');
   const { entries, prerequisites } = await readBatch(directory);
   for (const dependency of prerequisites.values()) {
@@ -130,7 +145,7 @@ export async function publishBatch(mode, directory, { request = fetch, run = com
         console.error(`npm returned an error for ${entry.name}@${entry.version}. Checking the registry before continuing.`, error.message);
       }
     }
-    await waitForVersion(entry, request, sleep);
+    await waitForVersion(entry, request, sleep, now);
     console.log(`Verified registry integrity for ${entry.name}@${entry.version}`);
   }
 }

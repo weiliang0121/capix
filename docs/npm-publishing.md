@@ -33,24 +33,26 @@ Changesets 根据实际变更创建 `changeset-release/main` 版本 PR。维护�
 [Publish release](https://github.com/weiliang0121/capix/actions/workflows/publish.yml) 在 main push 时读取该提交关联的 PR。只有来自本仓版本分支、以该 SHA 合入 main 的版本 PR 才进入准备。手动运行时选择 main 并输入版本 PR 编号，所选 main 的 SHA 必须仍是该合并提交。原运行保留其触发 SHA，main 继续前进也能在原运行中完成批准和交付。
 
 1. **准备。** GitHub-hosted runner 在合并 SHA 依次执行 `pnpm check`、`pnpm release:check`、`pnpm integration:check`。从该提交和第一父提交找出升号包，从发布验收目录读取这批包的 tarball，核对 SHA-256 后计算 npm 使用的 SHA-512 integrity。产物包括本批 tarball、`release-manifest.json` 和按包摘取的 `release-notes.md`。在 Actions 的 prepare 摘要和 artifact 中审阅这些内容。
-2. **批准上传。** 在该运行的 **Review deployments** 中批准 `npm` Environment。publish job 凭 OIDC 使用固定的 npm CLI 11.11.1，按依赖顺序上传原 tarball，并请求 npm provenance。已有同版本须匹配原摘要。上传时检查 `latest`，拒绝将它移回旧版本。批准范围为整个批次。
+2. **批准上传。** 在该运行的 **Review deployments** 中批准 `npm` Environment。publish job 凭 OIDC 使用固定的 npm CLI 11.11.1，按依赖顺序上传原 tarball，并请求 npm provenance。已有同版本须匹配原摘要。上传时检查 `latest`，拒绝将它移回旧版本。每次上传后，按准确版本轮询 registry，最多等 5 分钟，确认摘要后才继续上传下一包。批准范围为整个批次。
 3. **核验并公告。** 逐个核对 npm 中本批准确版本的 `dist.integrity` 后，建立指向该 SHA 的 tag `release/pr-<编号>`。一批对应一条 GitHub Release，正文包含各包准确版本、npm 链接和 CHANGELOG，附件为经过核对的批次清单。同名 tag 或 Release 存在时核验其内容，遇冲突停止。
 
 ### npm 与 GitHub 一次性设置
 
 - 在 GitHub 仓库的 **Settings → Environments → npm** 登记维护者为 required reviewer，部署分支限定为 `main`。单维护者仓库需要允许维护者批准自己触发的部署。设置完成后，版本 PR 合并负责准备，环境批准负责授权写入 npm。
-- 包维护者在 npm 上为每个待发布的公开包配置 GitHub Actions **Trusted Publisher**。Organization or user 选 `weiliang0121`，Repository 为 `capix`，Workflow filename 为 `publish.yml`，Environment 为 `npm`，授权该 workflow 直接 publish。包可在各自下次发布前完成配置。此前发布的 18 包已在 registry 注册；新增包需先确认包名、归属及 npm 对首次发布的要求。详见 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。
+- 包维护者在 npm 上为每个待发布的公开包配置 GitHub Actions **Trusted Publisher**。Organization or user 选 `weiliang0121`，Repository 为 `capix`，Workflow filename 为 `publish.yml`，Environment 为 `npm`，授权该 workflow 直接 publish。包可在各自下次发布前完成配置。当前的 21 个公开包都已在 registry 注册；新增包需先确认包名、归属及 npm 对首次发布的要求。详见 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。
 - 普通 CI 与准备阶段只读取仓库。上传 job 使用 `id-token: write`，公告 job 使用 `contents: write`，Actions 工作流固定到完整提交 SHA。本流程使用 GitHub-hosted runner，公开包的 provenance 关联到此次工作流和发布提交。
 
 ### 中途失败与重跑
 
 首次写入前还须检查实际 tarball 声明的批外内部依赖，确保这些准确版本已可从 registry 安装。多包发布可能部分成功。按原 run 下载清单，先查询每个准确版本与摘要。例如 `npm view @weiliang0121/capix-tool@0.11.0 dist.integrity --registry=https://registry.npmjs.org`。提交结果未知或刚获受理时先等 registry 可见。若仍不能确定是否已提交，保留原产物并与 npm 核实。确认缺项后使用 **Re-run failed jobs**，沿用已通过 prepare 的 artifact。检查完整性冲突、tag 错指或发布正文冲突时，应先调查现有状态。
 
-仅公告失败时重跑失败 job，已提交的 npm 包保持原状。准备产物的保留期为 90 天（受仓库保留策略约束），维护者可在发布前下载保存；原 run 的失败 job 须在 GitHub 允许的重跑窗口（创建后 30 天）内恢复。重跑全部 job 会再次准备并与已有同名 artifact 冲突。超过重跑窗口或丢失原产物时，应由维护者核实 registry 与原批次后单独处置。已有包在新的 workspace 里重打可能改变精确内部依赖，不能用同版本重打 tarball 代替。
+仅公告失败时重跑失败 job，已提交的 npm 包保持原状。准备产物采用仓库的 Actions 保留期，目前为 30 天。审批最长可等 30 天，失败 job 也须在原运行创建后 30 天内重跑。审批前查看该运行实际的 artifact 到期时间，可下载保存原产物。重跑全部 job 会再次准备并与已有同名 artifact 冲突。超过重跑窗口或丢失原产物时，应由维护者核实 registry 与原批次后单独处置。已有包在新的 workspace 里重打可能改变精确内部依赖，不能用同版本重打 tarball 代替。见 [GitHub Actions 限制](https://docs.github.com/en/actions/reference/limits)及[重跑工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)。
 
 ### 首次源码对齐
 
 [对齐 PR #6](https://github.com/weiliang0121/capix/pull/6) 将公开源码同步至已分发的版本。对齐时 npm 上的 Tool 为 0.11.0、Model Provider 为 0.9.0、Interaction 为 0.8.0、Runtime 和 Model Exchanges 为 0.7.1，其他 13 包为 0.7.0。历史版本以 registry 中的 tarball 及其依赖为准；新流程从后续版本 PR 开始记录批次。
+
+在 [发布批次 #18](https://github.com/weiliang0121/capix/releases/tag/release/pr-18) 中，Platform、Platform Node 和 Recording 第一次正式发布。三个包各有一个用于 npm 注册的 `0.0.0-stage` 占位版本，留在 registry 历史中。三个正式 `0.1.0` 的摘要均与该批次清单相符，npm registry 没有为这三个版本提供 provenance。
 
 ## 候选分发
 
