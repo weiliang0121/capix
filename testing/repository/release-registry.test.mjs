@@ -39,29 +39,46 @@ function visible(entry, integrity = entry.integrity) {
   return Response.json({ name: entry.name, 'dist-tags': { latest: entry.version }, versions: { [entry.version]: { version: entry.version, dist: { integrity } } } });
 }
 
+function exactVersion(entry, integrity = entry.integrity) {
+  return Response.json({ name: entry.name, version: entry.version, dist: { integrity } });
+}
+
+function packageUrl(entry) {
+  return `${registry}/${encodeURIComponent(entry.name)}`;
+}
+
+function versionUrl(entry) {
+  return `${packageUrl(entry)}/${entry.version}`;
+}
+
 const missing = () => new Response(null, { status: 404 });
 const offline = { sleep: () => {}, run: () => assert.fail('Unexpected npm write'), request: () => assert.fail('Unexpected registry read') };
 
-test('publish sends each missing accepted archive once in dependency order and waits for visibility', async (t) => {
+test('publish waits for exact versions that take several minutes to appear before sending a dependent archive', async (t) => {
   const { directory, manifest } = await fixture(t);
   const calls = [];
-  const waiting = new Set();
-  const uploaded = new Set();
+  const visibleAt = new Map();
+  let elapsed = 0;
   await publishBatch('publish', directory, {
     ...offline,
-    request: (url) => {
-      const entry = manifest.packages.find(({ name }) => url === `${registry}/${encodeURIComponent(name)}`);
+    now: () => elapsed,
+    sleep: (ms) => {
+      elapsed += ms;
+    },
+    request: (url, options) => {
+      if (manifest.packages.some((entry) => packageUrl(entry) === url)) return missing();
+      const entry = manifest.packages.find((entry) => versionUrl(entry) === url);
       assert.ok(entry);
-      if (!uploaded.has(entry.name) || waiting.delete(entry.name)) return missing();
-      return visible(entry);
+      assert.equal(options.cache, 'no-store');
+      return elapsed >= visibleAt.get(entry.name) ? exactVersion(entry) : missing();
     },
     run: (command, args) => {
       const entry = manifest.packages[calls.length];
       assert.equal(command, 'npm');
       assert.deepEqual(args, ['publish', join(directory, entry.file), '--access=public', '--tag=latest', `--registry=${registry}`, '--provenance', '--ignore-scripts', '--fetch-retries=0']);
+      if (calls.length) assert.ok(elapsed >= visibleAt.get(calls[0]));
       calls.push(entry.name);
-      waiting.add(entry.name);
-      uploaded.add(entry.name);
+      visibleAt.set(entry.name, elapsed + 160_000);
       if (calls.length === 1) throw new Error('response lost after commit');
     },
   });
@@ -73,8 +90,20 @@ test('publish sends each missing accepted archive once in dependency order and w
 
 test('both modes accept existing matching versions read-only', async (t) => {
   const { directory, manifest } = await fixture(t);
-  const request = (url) => visible(manifest.packages.find(({ name }) => url.endsWith(encodeURIComponent(name))));
-  for (const mode of ['verify', 'publish']) await publishBatch(mode, directory, { ...offline, request });
+  await publishBatch('publish', directory, { ...offline, request: (url) => visible(manifest.packages.find((entry) => packageUrl(entry) === url)) });
+  await publishBatch('verify', directory, { ...offline, request: (url) => exactVersion(manifest.packages.find((entry) => versionUrl(entry) === url)) });
+});
+
+test('confirmation rejects an incorrect identity or digest without retrying the read', async (t) => {
+  const { directory, manifest } = await fixture(t);
+  const entry = manifest.packages[0];
+  for (const [response, reason] of [
+    [exactVersion({ ...entry, name: '@other/name' }), /Unexpected registry package/],
+    [exactVersion({ ...entry, version: '99.0.0' }), /Unexpected registry version/],
+    [exactVersion(entry, 'different digest'), /Registry integrity mismatch/],
+  ]) {
+    await assert.rejects(publishBatch('verify', directory, { ...offline, request: () => response, sleep: () => assert.fail('Unexpected retry after conflict') }), reason);
+  }
 });
 
 test('conflicts, unreadable metadata and latest regression fail before the first write', async (t) => {
@@ -93,7 +122,7 @@ test('conflicts, unreadable metadata and latest regression fail before the first
 test('an unknown publish result uses bounded reads and stops later writes', async (t) => {
   const { directory } = await fixture(t);
   let writes = 0;
-  let sleeps = 0;
+  let elapsed = 0;
   await assert.rejects(
     publishBatch('publish', directory, {
       request: missing,
@@ -101,12 +130,15 @@ test('an unknown publish result uses bounded reads and stops later writes', asyn
         writes++;
         throw new Error('response lost');
       },
-      sleep: () => sleeps++,
+      now: () => elapsed,
+      sleep: (ms) => {
+        elapsed += ms;
+      },
     }),
     /Could not confirm/,
   );
   assert.equal(writes, 1);
-  assert.equal(sleeps, 5);
+  assert.equal(elapsed, 300_000);
 });
 
 test('manifest source, inventory, order, filenames, archive digests and packed identities are checked before registry access', async (t) => {
@@ -162,7 +194,8 @@ test('an exact internal dependency outside the batch must exist before upload or
     }
     const request = (target) => {
       if (target === url) return visible(dependency, 'previously published tarball integrity');
-      return visible(manifest.packages.find(({ name }) => target.endsWith(encodeURIComponent(name))));
+      if (mode === 'verify') return exactVersion(manifest.packages.find((entry) => versionUrl(entry) === target));
+      return visible(manifest.packages.find((entry) => packageUrl(entry) === target));
     };
     await publishBatch(mode, directory, { ...offline, request });
   }
