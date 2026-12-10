@@ -57,6 +57,10 @@ function mockRemote(overrides = {}) {
     if (path.startsWith('git/tags/')) return result(state.annotatedTags.get(path.slice('git/tags/'.length)));
     if (path === 'releases?per_page=100') {
       assert.deepEqual(args.slice(4), ['--paginate', '--slurp']);
+      if (state.releases.length && state.unlistedDraftReads > 0) {
+        state.unlistedDraftReads--;
+        return result([[]]);
+      }
       return result([[], state.releases]);
     }
     if (path === `releases/assets/${asset.id}`) {
@@ -118,6 +122,22 @@ test('groups a multi-package release by PR and resumes a draft after a tag is cr
   const { state, run } = mockRemote({ title, refs: [{ ref, object: { type: 'tag', sha: other } }], annotatedTags: new Map([[other, annotated]]), uploadBytes: bytes });
   assert.deepEqual(await githubRelease(directory, repository, run), { tag, published: true });
   assert.deepEqual(state.writes, ['create draft', 'upload manifest', 'publish release']);
+});
+
+test('waits for a created draft to appear in the listing without creating it again', async (t) => {
+  const { directory } = await fixture(t);
+  const { state, run } = mockRemote({ unlistedDraftReads: 2 });
+  const intervals = [];
+  assert.deepEqual(await githubRelease(directory, repository, run, (interval) => intervals.push(interval)), { tag, published: true });
+  assert.deepEqual(intervals, [1000, 2000]);
+  assert.deepEqual(state.writes, ['create tag', 'create draft', 'upload manifest', 'publish release']);
+
+  const unlisted = mockRemote({ unlistedDraftReads: 10 });
+  await assert.rejects(
+    githubRelease(directory, repository, unlisted.run, () => {}),
+    /Created GitHub Release is not yet listed/,
+  );
+  assert.deepEqual(unlisted.state.writes, ['create tag', 'create draft']);
 });
 
 test('fills an existing draft after a manifest upload response was lost', async (t) => {
