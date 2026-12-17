@@ -21,10 +21,12 @@ Tool Group → 模型子调用 → ToolModelResource
                             ↓ 工具调用列表
 Tool Group → 已登记工具成员 → 接纳映射 → 固定反馈槽
                             ↓ 全部闭合后
-                      下一次模型请求
+                      默认继续请求模型，或按配置交还上层
 ```
 
 Tool 不依赖 Runtime 实现；宿主用普通 Scene、Resources、Runner 装配。完整可运行例子见 [examples/tool.mjs](../examples/tool.mjs)，作者与登记代码见 [Tool README](../packages/tool/README.md)。默认不开 CP。
+
+选择 `afterTools: 'return'` 时，第一批工具反馈闭合后返回带准确交换前缀的 `ToolHandoff`，调用方可以正常接手。模型直接回答时仍返回字符串。预检和容量延后都可能形成闭合反馈，闭合本身不证明实际执行或业务成功。见 [Tool 交还契约](../packages/tool/README.md#反馈闭合后交还控制权)。
 
 原生工具调用也可以用于作者自己的模型节点。若业务要自己决定何时结束，普通 Group 可以接纳模型子调用的回复，校验提议、调用登记成员，再用 ModelExchanges 将反馈与原调用 ID 配对，构造下一次请求。使用 Tool 时，这段推进、预检和预算检查由预设提供。自行编排时，作者负责相应的校验和交接。[独立编排模型与工具子调用的回归](../packages/runtime/test/model-exchange-origin.test.mjs) · [Group 的推进与交付](./concepts/structure.md#推进与交付的责任边界)
 
@@ -66,6 +68,8 @@ View 管理业务想读哪些材料，ModelExchanges 保存模型续轮所需的
 
 模型回复 intake、工具结果 receive 使用真实父子 reception；预检错误 complete 不伪造子调用。准确同内容确认不重复提交；不同来源或正文冲突拒绝。实体可将反馈与凭据同次提交，但不构成工具效果、父接纳与 CP 的统一事务。
 
+普通进度订阅不会携带接纳输出。需要准确的成员反馈时，构建 Runner 时安装 [observeToolFeedback](../packages/tool/README.md#观察成员反馈)。它核验同步关系事实及同一实体的回执，不需要宿主缓存实体变化并猜测对应的子调用。恢复仍以检查点和原始交互、交换实体为依据。
+
 快照 v2 包含 origins、entries 和共同 sequence。restore 核对完整起点摘要、前缀归属、顺序、唯一效果来源及反馈槽，不发布变化或重新发送。缺失起点不能从回复补造初始消息或目录。普通 JSON 会把 -0 改为 0，持久适配必须保真，不能将变化后的材料当作同一摘要依据。
 
 同步持久端口成功后才安装并发布；端口抛错或返回异步值为 PersistenceError，写入停止，宿主从权威介质重新载入确认未知结果。发布失败保留已成立事实，不撤回内容，也不授权再次执行工具。
@@ -96,7 +100,7 @@ Provider 一次 complete 默认仅发送一次 HTTP，无隐式重试。显式 r
 
 Chat Completions 的 SSE 固定回复身份，检查索引、完整终态、usage 与 DONE；缺失或冲突明确拒绝，不回退非流式。只有显式许可下的传输读取失败与提前结束可重试，完整非法协议不重试。DONE 后释放读取，不要求 HTTP 连接先关闭。emit 只发布正文预览，不把工具参数或思考文本作为正文。可选同步 emitReasoning 独立交付供应商公开返回的 reasoning_content 非空增量，宿主决定展示或保存；不改变最终回复与 exchanges 的原始思考材料。可选同步 progress 以 `ModelStreamProgress` 的 `{ kind: 'reasoning' | 'text' | 'tool-call' }` 报告已校验非空流式增量的类别变化，同类连续增量去重；不含思考或工具内容，不表示执行或完成。三个通道均在当前 chunk 完整校验后交付，类别去重不抑制文本增量；空字段和非流式回复不合成预览或进度。消费者失败、取消与流读取清理沿用 emit 规则，已展示的预览不能代替最终回复接纳。准确回调顺序与失败语义见 [Provider 流式契约](../packages/model-provider/README.md#流式与用量)。
 
-Tool 的 stream 可让 Provider 消费 SSE，但预设只交付最终正文，不转交中间候选。stages 仅提供内部结构 ID 供宿主投影真实进度。候选正文、完整模型回复、最终 Transcript 消息、父接纳和 Runner settled 分别表达不同事实。
+Tool 的 stream 可让 Provider 消费 SSE，预设不转交中间候选。stages 仅提供内部结构 ID 供宿主投影真实进度。候选正文、完整模型回复、最终 Transcript 消息、父接纳和 Runner settled 分别表达不同事实。
 
 累计请求构造、集合核算和部分完整关系检查仍读取完整历史；CP 增量选择只降低引用保存成本，不承诺整个模型循环恒定成本。没有自动淘汰、分段或 continue-as-new。
 
@@ -111,7 +115,7 @@ checkpoint:true 声明 Tool 与内部模型节点恢复点，要求每个工具�
 | tools         | 当前交换、游标、派发前保存的准确工具引用、成员 CP 或固定交付 | 不猜效果、不重做失败子调用 |
 | completed     | 最终回复、完整接纳与原交互依据                               | 不再次执行模型或工具       |
 
-Tool 的 CP 契约为 v5，内部 completion 为 v3；恢复要求相应契约版本准确匹配，不改写旧请求或持久数据，升级后使用新调用。恢复重新核对输入、目录、交换前缀、原模型回复、工具返回／接纳及效果凭据。父层已接纳后仍确认原模型交互；目录变化、未知反馈、缺首份子 CP、失败终态或不准确来源明确拒绝。外部工具自身效果是否可确认仍由其资源契约保证。
+默认循环使用 capix.tool v5，交还模式使用 capix.tool.handoff v1，内部 completion 为 v3；恢复要求相应契约版本准确匹配，不改写旧请求或持久数据，升级后使用新调用。恢复重新核对输入、目录、交换前缀、原模型回复、工具返回／接纳及效果凭据。父层已接纳后仍确认原模型交互；目录变化、未知反馈、缺首份子 CP、失败终态或不准确来源明确拒绝。外部工具自身效果是否可确认仍由其资源契约保证。
 
 ToolModelPending 携带原交互引用。局部等待到期或调用取消不取消／重发原发送，失败调用也不因引用仍在就变成可恢复。宿主关闭先停止本地入口，再等待自己的独立发送 settled；不能提前关闭反馈存储。过程流只作临时反馈，不能用其 sealed 或游标代替最终持久回复。见 [交互](interactions.md) 与 [Checkpoint](checkpoints.md)。
 

@@ -20,10 +20,10 @@ export const ModelExchangeResource = new ResourceOffer({
       request(prefix: ExchangePrefix) {
         return activity.runSync('request', {}, () => exchanges.request(prefix));
       },
-      intake(origin: ExchangeOriginReference, reply: ModelReply, permit?: ChildReceptionPermit): ExchangeIntakeReceipt {
+      intake(origin: ExchangeOriginReference, reply: ModelReply, permit?: ChildReceptionPermit, expectedIndex?: number): ExchangeIntakeReceipt {
         return activity.runSync('intake', {}, () => {
           const operation = requireExchangeOperation({ ...activity.reception(permit), position: 'model-reply' });
-          return Object.freeze({ reference: exchanges.intake(origin, operation, reply), operation });
+          return Object.freeze({ reference: exchanges.intake(origin, operation, reply, expectedIndex), operation });
         });
       },
       read(origin: ExchangeOriginReference, reference: ExchangeReference, exact = true) {

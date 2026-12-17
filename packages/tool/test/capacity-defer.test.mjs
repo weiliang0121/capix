@@ -420,3 +420,28 @@ test('a mixed batch can defer a large uninstalled schema rejection at the exchan
     }
   }
 });
+
+test('return after deferral carries the actual closed capacity boundary without another model request', async () => {
+  const model = host(send);
+  const fixture = assembly(config(false, { afterTools: 'return', maxModelCalls: 1 }), model, {
+    context: {
+      prepare(prefix) {
+        assert.equal(prefix.exchanges.length, 0);
+      },
+    },
+  });
+  try {
+    const output = await fixture.runner.run(input);
+    assert.equal(output.kind, 'tools-closed');
+    assert.equal(model.sent.length, 1);
+    const [entry] = fixture.entity.closed(output.prefix.origin, output.prefix.exchanges);
+    assert.equal(entry.receptions.length, 0);
+    assert.equal(entry.revision, 2);
+    assert.deepEqual(output.capacity.exchange, fixture.entity.reference(entry));
+    assert.deepEqual(output.capacity.origin, output.prefix.origin);
+    assert.deepEqual(output.capacity.callIds, ['a', 'b']);
+    assert.equal(output.capacity.reason.code, 'TOOL_REQUEST_LIMIT');
+  } finally {
+    await close(model);
+  }
+});

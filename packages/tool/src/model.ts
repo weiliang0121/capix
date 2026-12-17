@@ -94,15 +94,26 @@ function request(source: ToolModelSource, input: ToolModelInput, context?: ToolR
   return text === undefined ? base : Object.freeze({ ...base, messages: Object.freeze([...base.messages, toolContextMessage(text)]) });
 }
 
+function requirePosition(source: ToolModelSource, prefix: ExchangePrefix, current?: ExchangeReference) {
+  const ordered = source.exchanges.values(prefix.origin);
+  if (current) {
+    if (ordered.length !== prefix.exchanges.length + 1 || ordered.at(-1)?.id !== current.id || current.collection !== prefix.origin.collection) throw new TypeError('Tool requires the current exchange at the end of the origin');
+  } else if (ordered.length !== prefix.exchanges.length) throw new TypeError('Tool requires the complete closed origin prefix');
+}
+
 export const ToolModelResource = new ResourceOffer({
   name: 'tool.model',
   capture: captureModelSource,
   methods: {
+    confirmPosition({ source }: CapturedToolModelSource, input: ExchangePrefix & { readonly current?: ExchangeReference }) {
+      source.exchanges.closed(input.origin, input.exchanges);
+      requirePosition(source, input, input.current);
+    },
     prepare({ source }: CapturedToolModelSource, input: { readonly prefix: ExchangePrefix; readonly context: ToolRequestContext; readonly boundary?: ToolCapacityBoundary }) {
       if (isOpaqueObject(source)) throw new TypeError('Tool request context requires a host preparation capability');
       const prefix = stableValue(input.prefix);
-      const closed = source.exchanges.closed(prefix.origin, prefix.exchanges);
-      if (source.exchanges.values(prefix.origin).length !== closed.length) throw new TypeError('Tool request preparation requires the complete closed origin prefix');
+      source.exchanges.closed(prefix.origin, prefix.exchanges);
+      requirePosition(source, prefix);
       const field = Object.getOwnPropertyDescriptor(source, 'context');
       if (!field || !field.enumerable || !('value' in field)) throw new TypeError('Tool request context requires an own host preparation capability');
       const capability = field.value;
@@ -123,9 +134,11 @@ export const ToolModelResource = new ResourceOffer({
       // Full snapshot accounting is linear and includes every fixed origin.
       const snapshot = source.exchanges.snapshot();
       reserveToolReply(snapshot.entries, input.budgets, snapshot.origins);
+      requirePosition(source, input.prefix);
       return source.channel.start(value);
     },
     preflight({ source }: CapturedToolModelSource, input: ExchangePrefix & { readonly current: ExchangeReference; readonly defer?: boolean; readonly feedbackReservations: readonly { readonly toolCallId: string; readonly maxBytes: number; readonly fixed?: ToolResult }[]; readonly budgets: ToolByteBudgets; readonly context?: ToolRequestContext }) {
+      requirePosition(source, input, input.current);
       const prefix = { origin: input.origin, exchanges: input.exchanges };
       const current = source.exchanges.read(input.origin, input.current, false);
       assertToolReplyBytes(current.reply, input.budgets);

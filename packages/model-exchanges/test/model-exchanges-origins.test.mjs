@@ -369,3 +369,29 @@ test('closed checks feedback slots while request also requires protocol continua
     assert.equal(entity.sequence, 2);
   }
 });
+
+test('an expected exchange index permits an exact tail confirmation but refuses gaps, conflicts and older positions before publication', () => {
+  const commits = [];
+  const entity = new ModelExchanges({
+    persistence: {
+      commit: (change) => {
+        commits.push(change);
+      },
+    },
+  });
+  const origin = entity.begin('first', basis());
+  const other = entity.begin('other', basis());
+  const first = entity.intake(origin, operation('one'), reply(), 0);
+  entity.intake(other, operation('independent'), reply(), 0);
+  assert.deepEqual(entity.intake(origin, operation('one'), reply(), 0), first);
+  const before = entity.snapshot();
+  const count = commits.length;
+  for (const index of [-1, NaN, 0, 1.5, 2]) assert.throws(() => entity.intake(origin, operation('next'), reply(), index));
+  assert.throws(() => entity.intake(origin, operation('one'), reply(), 1));
+  assert.throws(() => entity.intake(origin, operation('independent'), reply(), 0));
+  assert.deepEqual(entity.snapshot(), before);
+  assert.equal(commits.length, count);
+  entity.intake(origin, operation('next'), reply(), 1);
+  assert.throws(() => entity.intake(origin, operation('one'), reply(), 0));
+  assert.deepEqual(entity.intake(origin, operation('one'), reply()), first);
+});

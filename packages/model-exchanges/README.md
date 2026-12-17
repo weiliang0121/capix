@@ -64,6 +64,8 @@ ModelExchangeResource             ModelExchangeViewSource
 
 ## 接纳与反馈
 
+按位置推进时，可向 `entity.intake(origin, operation, reply, expectedIndex)` 或 `work.resources.exchanges.intake(origin, reply, permit, expectedIndex)` 传入从零开始的交换序号。它只计本起点的交换。新增时序号必须等于当前交换数。重复确认必须命中同一操作、同一回复和该位置的末条交换。位置不符在持久化前拒绝，避免用落后的执行进度再追加一次回复。省略第四个参数仍允许确认历史操作。位置检查不授予发送许可。
+
 节点申请 `ModelExchangeResource.request()`。接纳模型子结果时调用 `work.resources.exchanges.intake(origin, reply, permit)`，接纳工具子结果时调用 `receive(origin, ref, callId, result, permit)`。直接子调用的结果回调通过第二个参数收到该次接纳的 `permit`，资源适配从 `activity.reception(permit)` 取得准确父子来源；预检拒绝使用 `complete(origin, ref, callId, result)`，不伪造子调用。直接调用实体方法的宿主负责提供可信来源。
 
 - 实体 `intake(origin, operation, reply)` 对同一固定操作确认原回复，来源或内容冲突拒绝。工具的原始名称、调用 ID 和参数保存在完整回复中，不因反馈写入而丢失。

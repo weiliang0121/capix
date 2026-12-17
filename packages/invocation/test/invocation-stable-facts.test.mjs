@@ -331,6 +331,69 @@ test('handled failure preserves the thrown Error and fixes its diagnostic before
   assert.equal(child.context.status, 'failed');
 });
 
+for (const phase of ['accepted', 'handled']) {
+  test(`earlier observers cannot replace the ${phase} phase or its fixed output`, async () => {
+    const failure = new Error('child failed');
+    const phases = [];
+    let relation;
+    let observedOutput;
+    let observedError;
+    const first = new ObserverSession(
+      {
+        observe(fact) {
+          if (fact.kind !== 'relation' || fact.change.kind !== phase) return;
+          Reflect.set(fact.change, 'kind', phase === 'accepted' ? 'handled' : 'accepted');
+          Reflect.set(fact.change, 'output', 'replacement');
+        },
+      },
+      'propagate',
+    );
+    const second = new ObserverSession(
+      {
+        observe(fact) {
+          if (fact.kind !== 'relation') return;
+          phases.push(fact.change.kind);
+          if (fact.change.kind === 'returned') observedError = fact.change.result.error;
+          if (fact.change.kind === 'accepted' || fact.change.kind === 'handled') observedOutput = fact.change.output;
+        },
+      },
+      'propagate',
+    );
+    const root = new Invocation({
+      context: new InvocationContext(null),
+      signal: new AbortController().signal,
+      observation: new InvocationObservation([first, second], new Map()),
+      work: {
+        async execute(_context, parent) {
+          const child = invocation({
+            parent,
+            receiveFailure: true,
+            execute() {
+              if (phase === 'handled') throw failure;
+              return 'child';
+            },
+          });
+          relation = parent.children.get(child);
+          if (phase === 'handled') {
+            await assert.rejects(child.run(), (error) => error === failure);
+            return relation.handle(() => ({ phase }));
+          }
+          await child.run();
+          return relation.accept(() => ({ phase }));
+        },
+      },
+    });
+    const output = await root.run();
+    assert.deepEqual(phases, ['attached', 'returned', 'receiving', phase]);
+    assert.equal(observedOutput, relation.reception.output);
+    assert.deepEqual(output, { phase });
+    if (phase === 'handled') {
+      assert.equal(observedError, failure);
+      assert.equal(Object.isFrozen(failure), false);
+    }
+  });
+}
+
 test('strict accepted observation failure does not roll back the stable acceptance', async () => {
   const failure = new Error('accepted observation failed');
   const raw = { accepted: ['value'] };

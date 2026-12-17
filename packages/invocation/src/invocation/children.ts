@@ -106,7 +106,8 @@ export class InvocationChildren implements InvocationRelationOwner {
   publish(relation: InvocationRelation, change: InvocationRelationChange): unknown | undefined {
     if (this.#trackingFacts) this.#changedFacts.set(relation.invocation.context.id, ++this.#factRevision);
     const identity = Object.freeze({ parentContextId: this.context.id, childContextId: relation.invocation.context.id, parentRound: relation.round, ...(relation.key ? { key: relation.key } : {}) });
-    return this.observe?.(identity, change);
+    // Observers share the envelope. Preserve the original errors and already fixed outputs.
+    return this.observe?.(identity, Object.freeze({ ...change }));
   }
   private relation<Output>(target: InvocationTarget<Output>, round: number, order: number, key?: string, declarationPosition?: number, receiveFailure?: boolean): InvocationRelation<Output> {
     return new InvocationRelation({ target, round, order, key, declarationPosition, receiveFailure }, this);

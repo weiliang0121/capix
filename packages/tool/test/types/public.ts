@@ -1,7 +1,8 @@
+import { ModelExchanges } from '@weiliang0121/capix-model-exchanges';
 import { z } from 'zod';
 import type { Stable } from '@weiliang0121/capix-contracts';
 import { Node, Scene, Runner, Resources } from '@weiliang0121/capix-runtime';
-import { Tool, type ToolMember } from '@weiliang0121/capix-tool';
+import { Tool, observeToolFeedback, type ToolHandoff, type ToolMember } from '@weiliang0121/capix-tool';
 import type { ToolResult } from '@weiliang0121/capix-model-provider';
 
 const lookup = new Node<{ key: string }, { rows: { text: string }[] }>({ run: (work) => ({ rows: [{ text: work.input.key }] }) });
@@ -82,3 +83,20 @@ void preparedContext;
 void badCapacity;
 void asyncPreparation;
 void requestReplacement;
+
+const firstBatch = new Tool({ policyVersion: 'step.v1', afterTools: 'return', tools: { lookup: explicit } });
+const observer = observeToolFeedback(firstBatch, new ModelExchanges(), (event) => {
+  const phase: 'accepted' | 'handled' = event.phase;
+  const status: 'ok' | 'error' = event.feedback.status;
+  const digest: string = event.receipt.feedbackDigest;
+  void [phase, status, digest];
+});
+const firstRun = new Runner(new Scene(firstBatch), new Resources(), { observations: [observer] }).build();
+const response = firstRun.run({ request: { messages: [{ role: 'user', content: 'test' }] } });
+const closedOrText: Promise<string | ToolHandoff> = response;
+// @ts-expect-error Returning a batch does not promise a final answer.
+const textOnly: Promise<string> = response;
+// @ts-expect-error Unsupported completion policy.
+new Tool({ policyVersion: 'step.v1', afterTools: 'pause', tools: { lookup: explicit } });
+void closedOrText;
+void textOnly;
