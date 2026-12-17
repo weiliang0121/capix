@@ -2,7 +2,9 @@ import { Tool } from '@weiliang0121/capix-tool';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ModelExchanges } from '@weiliang0121/capix-model-exchanges';
-import { assembly, call, final, host, input, journal, member, reply, result } from './fixture.mjs';
+import { Node, checkpointPoint } from '@weiliang0121/capix-runtime';
+import { z } from 'zod';
+import { assembly, call, codec, final, host, input, journal, member, reply, result } from './fixture.mjs';
 
 const batch = reply('batch', [call('a', 'lookup', { key: 'one' }), call('b', 'lookup', {}), call('c', 'compare', { key: 'two' })]);
 
@@ -215,3 +217,63 @@ for (const afterTools of ['continue', 'return'])
         }
       });
   });
+
+test('an active member may resume from before its effect only when its feedback is absent', async (t) => {
+  for (const afterTools of ['continue', 'return']) {
+    function options(effects) {
+      function execute(work) {
+        effects.push(work.input.key);
+        return work.input.key;
+      }
+      const ready = checkpointPoint()({ name: 'ready', state: codec, references: {}, resume: { run: execute } });
+      const node = new Node({
+        checkpoint: { key: 'test.lookup', version: 1, input: codec, output: codec, points: [ready] },
+        run(work) {
+          work.checkpoint({ point: ready, state: null });
+          return execute(work);
+        },
+      });
+      const lookup = { node, description: 'Read an entry', input: z.strictObject({ key: z.string() }), result: { succeeded: result } };
+      return { policyVersion: 'active.v1', tools: { lookup }, checkpoint: true, afterTools };
+    }
+
+    const model = host((request) => (request.exchanges.length ? final : reply('first', [call('a', 'lookup', { key: 'one' })])));
+    let original;
+    let ready;
+    let installed;
+    const saves = journal((commit, count) => {
+      if (commit.contract.key === 'test.lookup' && commit.point === 'ready') ready = { count, snapshot: original.entity.snapshot(), states: structuredClone(model.states) };
+      // Stop before the next model exchange so only the feedback slot differs.
+      if (commit.point === 'tools' && original.entity.values()[0].feedback.length) installed ??= original.entity.snapshot();
+    });
+    const effects = [];
+    original = assembly(options(effects), model, { store: saves.store });
+    const output = await original.runner.run(input).finally(() => close(model));
+    assert.deepEqual(effects, ['one']);
+    assert.equal(ready.snapshot.entries[0].feedback.length, 0);
+    assert.equal(installed.entries[0].feedback.length, 1);
+
+    for (const hasFeedback of [false, true])
+      await t.test(`afterTools=${afterTools}, installed=${hasFeedback}`, async () => {
+        const snapshot = hasFeedback ? installed : ready.snapshot;
+        const entity = ModelExchanges.restore(snapshot);
+        const next = host(() => final, structuredClone(ready.states));
+        const resumed = [];
+        const restored = assembly(options(resumed), next, { entity, store: saves.replay(ready.count) });
+        try {
+          if (hasFeedback) {
+            await assert.rejects(restored.runner.resume(saves.contextId), /Installed feedback precedes the saved tool return/);
+            assert.deepEqual(resumed, []);
+            assert.deepEqual(next.sent, []);
+            assert.deepEqual(entity.snapshot(), snapshot);
+          } else {
+            assert.deepEqual(await restored.runner.resume(saves.contextId), output);
+            assert.deepEqual(resumed, ['one']);
+            assert.equal(next.sent.length, afterTools === 'continue' ? 1 : 0);
+          }
+        } finally {
+          await close(next);
+        }
+      });
+  }
+});

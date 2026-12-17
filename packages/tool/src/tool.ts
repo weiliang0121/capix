@@ -402,7 +402,9 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
             .map((ref) => work.children.facts.get(ref))
             .find((child) => child.order > fact.order && child.order < end && child.key === call.id && equal(child.input, selected.input));
           if (!child) throw new Error('Feedback has no exact tool child');
-          if (child.returned?.status === 'succeeded' && selected.entry.registration.maxOutputBytes !== undefined) assertToolOutputBytes(child.returned.output, selected.entry.registration.maxOutputBytes);
+          // Only a saved return can be received again without entering member code.
+          if (!child.returned) throw new Error('Installed feedback precedes the saved tool return');
+          if (child.returned.status === 'succeeded' && selected.entry.registration.maxOutputBytes !== undefined) assertToolOutputBytes(child.returned.output, selected.entry.registration.maxOutputBytes);
           if (child.reception.status !== 'accepted' && child.reception.status !== 'handled') continue;
           const prior = child.reception.status === 'accepted' ? work.children.facts.accepted(child.ref, toolReception(selected.entry.name)) : work.children.facts.handled(child.ref, toolReception(selected.entry.name));
           if (prior.reference.collection !== receipt.reference.collection || prior.reference.id !== receipt.reference.id || prior.feedbackDigest !== feedbackDigest(feedback) || !equal(prior.operation, entry.receptions.find((item) => item.callId === call.id)?.operation)) throw new Error('Feedback differs from original tool reception');
