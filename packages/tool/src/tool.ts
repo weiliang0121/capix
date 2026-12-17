@@ -6,13 +6,13 @@ import type { ChildReceptionPermit } from '@weiliang0121/capix-contracts';
 import { z } from 'zod';
 import { cloneCheckpointValue } from '@weiliang0121/capix-checkpoint';
 import { maximumModelExchangeBytes, maximumModelWireRequestBytes, modelReplyText, requireModelRequest, type ModelToolCall } from '@weiliang0121/capix-model-provider';
-import { ModelExchangeResource, requireModelImageContext, feedbackDigest, requireExchangeIntakeReceipt, requireExchangeFeedbackReceipt, type ExchangeReference, type ExchangeOriginReference } from '@weiliang0121/capix-model-exchanges';
+import { ModelExchangeResource, requireExchangeOriginReference, requireExchangeReference, requireModelImageContext, feedbackDigest, requireExchangeIntakeReceipt, requireExchangeFeedbackReceipt, type ExchangeReference, type ExchangeOriginReference } from '@weiliang0121/capix-model-exchanges';
 import type { ResourcesOf } from '@weiliang0121/capix-resources';
-import { Group, checkpointPoint, childReferences, reception, type ChildCallable, type ChildReference, type ChildCall, type GroupWork, type ResumeWork, type CheckpointFacts, type ChildReferenceSlot, type CheckpointSelection } from '@weiliang0121/capix-structure';
-import { codec, stringCodec } from './codec.js';
+import { Group, checkpointPoint, childReferences, reception, type ChildCallable, type ChildReference, type ChildCall, type GroupWork, type ResumeWork, type CheckpointFacts, type ChildReferenceSlot, type CheckpointSelection, type CheckpointCodec } from '@weiliang0121/capix-structure';
+import { codec } from './codec.js';
 import { createToolCompletion, ToolModelResource, type ToolCompletion } from './model.js';
 import { createToolCatalog, selectTool, toolEntries, type ToolCatalog, type ToolSelection } from './catalog.js';
-import type { ToolConfiguration, ToolInput, ToolMembers } from './types.js';
+import type { ToolConfiguration, ToolInput, ToolMembers, ToolOutput } from './types.js';
 import { assertToolFeedbackBytes, assertToolReplyBytes, assertToolOutputBytes, resolveToolBudgets, ToolBudgetError, type ToolByteBudgets } from './budget.js';
 import { assertToolContextText, requireToolRequestContext, type ToolCapacityBoundary } from './context.js';
 
@@ -38,8 +38,6 @@ interface Prepared {
 }
 const deps = { exchanges: ModelExchangeResource.request(), model: ToolModelResource.request() };
 type ResourceValues = ResourcesOf<typeof deps>;
-type Work = GroupWork<ToolInput, string, ResourceValues, ChildCallable> | ResumeWork<'group', ToolInput, string, ResourceValues, ChildCallable>;
-type RestoredWork = ResumeWork<'group', ToolInput, string, ResourceValues, ChildCallable>;
 type Refs = Readonly<Record<string, readonly ChildReference<ChildCallable>[] | CheckpointSelection<ChildCallable>>>;
 type RestoredRefs = Readonly<Record<string, readonly ChildReference<ChildCallable>[]>>;
 type Slots = Readonly<Record<string, ChildReferenceSlot<ChildCallable, true>>>;
@@ -81,9 +79,17 @@ export class ToolModelCallLimitError extends Error {
   }
 }
 
+const handoffSchema = z
+  .strictObject({
+    kind: z.literal('tools-closed'),
+    prefix: z.strictObject({ origin: z.unknown().transform(requireExchangeOriginReference), exchanges: z.tuple([z.unknown().transform(requireExchangeReference)]).readonly() }).readonly(),
+    capacity: boundarySchema.optional(),
+  })
+  .readonly();
+
 /** A normal Group preset. Only its optional checkpoint mode requires recoverable tools. */
-export class Tool<const Definitions extends Readonly<Record<string, ChildCallable>>> extends Group<ToolInput, string, ResourceValues> {
-  declare readonly run: NonNullable<Group<ToolInput, string, ResourceValues>['run']>;
+export class Tool<const Definitions extends Readonly<Record<string, ChildCallable>>, const AfterTools extends 'continue' | 'return' = 'continue'> extends Group<ToolInput, ToolOutput<AfterTools>, ResourceValues> {
+  declare readonly run: NonNullable<Group<ToolInput, ToolOutput<AfterTools>, ResourceValues>['run']>;
   readonly tools: ToolMembers<Definitions>;
   readonly catalog: ToolCatalog;
   readonly maxModelCalls: number;
@@ -94,35 +100,50 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
   readonly stages: { readonly model: string; readonly tools: readonly { readonly structureId: string; readonly name: string }[] };
   readonly checkToolCall: (call: ModelToolCall) => ToolSelection;
 
-  constructor(configuration: ToolConfiguration<Definitions>) {
+  constructor(configuration: ToolConfiguration<Definitions, AfterTools>) {
+    type Output = ToolOutput<AfterTools>;
+    type RestoredWork = ResumeWork<'group', ToolInput, Output, ResourceValues, ChildCallable>;
+    type Work = GroupWork<ToolInput, Output, ResourceValues, ChildCallable> | RestoredWork;
     const options = snapshotConfiguration(configuration);
-    super({
-      name: 'Tool',
-      deps,
-      output: {
-        result: (value) => {
-          if (typeof value !== 'string' || !value.trim()) throw new TypeError('Tool final answer must be nonempty');
-          return value;
-        },
-      },
-    });
+    const afterTools = options.afterTools;
+    const capacityPolicy = options.capacityPolicy ?? 'fail';
+    const budgets = resolveToolBudgets(options.budgets);
+    function checkCapacity(boundary: ToolCapacityBoundary, origin: ExchangeOriginReference) {
+      const { reason, callIds } = boundary;
+      const upperLimit = reason.code === 'TOOL_REQUEST_LIMIT' ? budgets.maxRequestBytes : reason.code === 'TOOL_WIRE_REQUEST_LIMIT' ? (budgets.maxWireRequestBytes ?? maximumModelWireRequestBytes) : maximumModelExchangeBytes;
+      // Actual provider limits are checked against durable model material during recovery.
+      if (capacityPolicy !== 'defer' || !equal(boundary.origin, origin) || reason.limit > upperLimit || reason.bytes <= reason.limit || new Set(callIds).size !== callIds.length || callIds.some((id) => !id.trim() || id.length > 256)) throw new Error('Invalid saved capacity decision');
+    }
+    function checkOutput(value: unknown): Output {
+      if (typeof value === 'string' && value.trim()) return value;
+      if (afterTools !== 'return') throw new TypeError('Tool final answer must be nonempty');
+      const { prefix, capacity } = handoffSchema.parse(cloneCheckpointValue(value));
+      const exchange = prefix.exchanges[0];
+      // One revision per feedback slot, at most 32 calls in a model reply.
+      if (exchange.collection !== prefix.origin.collection || exchange.id === prefix.origin.id || exchange.revision < 1 || exchange.revision > 32) throw new TypeError('Tool handoff requires a closed exchange from its own origin');
+      if (capacity) {
+        checkCapacity(capacity, prefix.origin);
+        if (!equal(capacity.exchange, exchange) || capacity.callIds.length > exchange.revision) throw new TypeError('Tool handoff capacity differs from the closed exchange');
+      }
+      // Output declarations validate without replacing the candidate.
+      return value as Output;
+    }
+    super({ name: 'Tool', deps, output: { result: checkOutput } });
     this.maxModelCalls = options.maxModelCalls === undefined ? 1000 : options.maxModelCalls;
     this.waitMs = options.waitMs === undefined ? 30_000 : options.waitMs;
     this.recoverable = options.checkpoint === true;
-    this.budgets = resolveToolBudgets(options.budgets);
+    this.budgets = budgets;
     if (!Number.isSafeInteger(this.maxModelCalls) || this.maxModelCalls < 1) throw new RangeError('Tool model call limit must be a positive safe integer');
     if (!Number.isSafeInteger(this.waitMs) || this.waitMs < 0 || this.waitMs > 2147483647) throw new RangeError('Tool wait must be a nonnegative timer duration');
     const entries = toolEntries(options.tools, this.recoverable, this.budgets.maxFeedbackBytes);
     this.tools = Object.freeze(Object.fromEntries(entries.map((entry) => [entry.name, entry.registration]))) as ToolMembers<Definitions>;
     Object.defineProperty(this, 'tools', { value: this.tools, enumerable: true, writable: false, configurable: false });
     const requestContext = options.requestContext;
-    const capacityPolicy = options.capacityPolicy ?? 'fail';
-    const catalog = (this.catalog = createToolCatalog(entries, options.policyVersion, { capacityPolicy, maxModelCalls: this.maxModelCalls, waitMs: this.waitMs, budgets: this.budgets, ...(options.imageContext === undefined ? {} : { imageContext: options.imageContext }), ...(requestContext ? { requestContext } : {}) }));
+    const catalog = (this.catalog = createToolCatalog(entries, options.policyVersion, { capacityPolicy, ...(afterTools === 'return' ? { afterTools } : {}), maxModelCalls: this.maxModelCalls, waitMs: this.waitMs, budgets: this.budgets, ...(options.imageContext === undefined ? {} : { imageContext: options.imageContext }), ...(requestContext ? { requestContext } : {}) }));
     this.checkToolCall = (call) => selectTool(entries, catalog, call);
     Object.defineProperty(this, 'checkToolCall', { value: this.checkToolCall, enumerable: false, writable: false, configurable: false });
     const inputCodec = inputCodecFor(catalog);
     for (const name of ['catalog', 'maxModelCalls', 'waitMs', 'recoverable', 'budgets'] as const) Object.defineProperty(this, name, { value: this[name], enumerable: true, writable: false, configurable: false });
-    const budgets = this.budgets;
     const completion = createToolCompletion(this.recoverable, catalog, budgets, this.waitMs, requestContext);
     this.stages = Object.freeze({ model: completion.id, tools: Object.freeze(entries.map((entry) => Object.freeze({ structureId: entry.registration.node.id, name: entry.name }))) });
     Object.defineProperty(this, 'stages', { value: this.stages, enumerable: true, writable: false, configurable: false });
@@ -133,7 +154,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
     const members: readonly ChildCallable[] = Object.freeze([completion, ...entries.map((entry) => entry.registration.node)]);
     const maxModelCalls = this.maxModelCalls;
     const recoverable = this.recoverable;
-    const point = checkpointPoint<'group', ToolInput, string>();
+    const point = checkpointPoint<'group', ToolInput, Output>();
     const prepared = point({
       name: 'prepared',
       state: preparedCodec,
@@ -159,7 +180,11 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
         },
       },
     });
-    if (recoverable) this.checkpoint = { key: 'capix.tool', version: 5, input: inputCodec, output: stringCodec, receptions: [modelReception, ...toolReceptions.values()], points: [prepared, waiting, processing, completed] };
+    if (recoverable) {
+      const output: CheckpointCodec<Output> = { encode: (value) => cloneCheckpointValue(checkOutput(value)), decode: checkOutput };
+      const contract = afterTools === 'return' ? { key: 'capix.tool.handoff', version: 1 } : { key: 'capix.tool', version: 5 };
+      this.checkpoint = { ...contract, input: inputCodec, output, receptions: [modelReception, ...toolReceptions.values()], points: [prepared, waiting, processing, completed] };
+    }
     const save = (work: Work, name: 'waiting' | 'processing' | 'completed', state: State, refs: Refs) => work.checkpoint?.({ point: name === 'waiting' ? waiting : name === 'processing' ? processing : completed, state, refs });
     // Selection ownership is the current invocation. Both points explicitly use
     // the same choices; normal calls without checkpoints keep ordinary arrays.
@@ -182,7 +207,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       if (state.catalog !== catalog.digest || state.id !== state.origin.id) throw new Error('Tool fixed catalog or budgets changed');
       const models = facts.references.models;
       if (!models || facts.children.values().length !== Object.values(facts.references).reduce((sum, values) => sum + values.length, 0)) throw new Error('Tool checkpoint omitted child relations');
-      if (models.length !== state.exchanges.length + 1 || models.length > maxModelCalls) throw new Error('Tool model prefix changed');
+      if (models.length !== state.exchanges.length + 1 || models.length > maxModelCalls || (afterTools === 'return' && models.length !== 1)) throw new Error('Tool model prefix changed');
       models.forEach((fact, index) => {
         const child = modelFact(facts.children, fact.ref);
         const { context, ...prefix } = child.input;
@@ -196,10 +221,8 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       });
       const deferredIds = new Set<string>();
       for (const boundary of state.deferred) {
-        const upperLimit = boundary.reason.code === 'TOOL_REQUEST_LIMIT' ? budgets.maxRequestBytes : boundary.reason.code === 'TOOL_WIRE_REQUEST_LIMIT' ? (budgets.maxWireRequestBytes ?? maximumModelWireRequestBytes) : maximumModelExchangeBytes;
-        // The current provider's exact lower limit is checked against durable
-        // model material during confirmExchanges, outside this facts-only window.
-        if (capacityPolicy !== 'defer' || !equal(boundary.origin, state.origin) || boundary.reason.limit > upperLimit || boundary.reason.bytes <= boundary.reason.limit || new Set(boundary.callIds).size !== boundary.callIds.length || deferredIds.has(boundary.exchange.id)) throw new Error('Invalid saved capacity decision');
+        checkCapacity(boundary, state.origin);
+        if (deferredIds.has(boundary.exchange.id)) throw new Error('Invalid saved capacity decision');
         deferredIds.add(boundary.exchange.id);
         const index = models.findIndex((model) => {
           const fact = modelFact(facts.children, model.ref);
@@ -253,14 +276,14 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
         if (!call || selected?.kind !== 'accepted' || selected.entry.name !== state.active.name || call.id !== state.active.callId || !relation || relation.order <= child.order || relation.key !== call.id || !equal(relation.input, selected.input)) throw new Error('Active tool differs from fixed model request');
       }
     }
-    async function receiveModel(work: Work, state: State, refs: Refs, child: ChildCall<typeof completion>): Promise<string> {
-      const result = { succeeded: ({ reply }: ToolCompletion, permit: ChildReceptionPermit) => work.resources.exchanges.intake(state.origin, assertToolReplyBytes(reply, budgets), permit) };
+    async function receiveModel(work: Work, state: State, refs: Refs, child: ChildCall<typeof completion>): Promise<Output> {
+      const result = { succeeded: ({ reply }: ToolCompletion, permit: ChildReceptionPermit) => work.resources.exchanges.intake(state.origin, assertToolReplyBytes(reply, budgets), permit, state.exchanges.length) };
       const received = recoverable ? await child.invoke({ reception: modelReception, result }) : await child.invoke({ result });
       const next: State = { ...state, current: received.reference, cursor: 0, active: null };
       save(work, 'processing', next, refs);
       return processTools(work, next, refs);
     }
-    async function startModel(work: Work, state: State, refs: Refs): Promise<string> {
+    async function startModel(work: Work, state: State, refs: Refs): Promise<Output> {
       const models = refsAt(refs, 'models');
       if (models.length >= maxModelCalls) throw new ToolModelCallLimitError(models.length, maxModelCalls);
       verifyOrigin(work, state);
@@ -273,7 +296,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       save(work, 'waiting', state, nextRefs);
       return receiveModel(work, state, nextRefs, child);
     }
-    async function resumeModel(work: RestoredWork, state: State, saved: RestoredRefs): Promise<string> {
+    async function resumeModel(work: RestoredWork, state: State, saved: RestoredRefs): Promise<Output> {
       const refs = selections(work, saved);
       await confirmExchanges(work, state, refs);
       const child = modelFact(work.children.facts, referenceAt(refs, 'models', refsAt(refs, 'models').length - 1));
@@ -283,7 +306,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       }
       return receiveModel(work, state, refs, work.children.resume(child.ref));
     }
-    async function receiveTool(work: Work, state: State, refs: Refs, child: ChildCall<ChildCallable>): Promise<string> {
+    async function receiveTool(work: Work, state: State, refs: Refs, child: ChildCall<ChildCallable>): Promise<Output> {
       if (!state.current || !state.active) throw new Error('Missing active tool state');
       const active = state.active;
       const reference = state.current;
@@ -311,7 +334,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       save(work, 'processing', next, refs);
       return processTools(work, next, refs);
     }
-    async function resumeTools(work: RestoredWork, state: State, saved: RestoredRefs): Promise<string> {
+    async function resumeTools(work: RestoredWork, state: State, saved: RestoredRefs): Promise<Output> {
       const refs = selections(work, saved);
       await confirmExchanges(work, state, refs);
       if (!state.active) return processTools(work, state, refs);
@@ -345,6 +368,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
         if (fact.reception.status !== 'accepted') continue;
         const receipt = work.children.facts.accepted(fact.ref, modelReception);
         const entry = work.resources.exchanges.read(state.origin, receipt.reference, false);
+        if (index === modelRefs.length - 1) await work.resources.model.confirmPosition({ origin: state.origin, exchanges: state.exchanges, current: receipt.reference });
         assertToolReplyBytes(entry.reply, budgets);
         if (fact.returned?.status !== 'succeeded' || !equal(entry.reply, fact.returned.output.reply) || !equal(entry.operation, receipt.operation)) throw new Error('Exchange differs from original model return or reception');
         const deferred = state.deferred.find((boundary) => boundary.exchange.id === entry.id);
@@ -378,7 +402,9 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
             .map((ref) => work.children.facts.get(ref))
             .find((child) => child.order > fact.order && child.order < end && child.key === call.id && equal(child.input, selected.input));
           if (!child) throw new Error('Feedback has no exact tool child');
-          if (child.returned?.status === 'succeeded' && selected.entry.registration.maxOutputBytes !== undefined) assertToolOutputBytes(child.returned.output, selected.entry.registration.maxOutputBytes);
+          // Only a saved return can be received again without entering member code.
+          if (!child.returned) throw new Error('Installed feedback precedes the saved tool return');
+          if (child.returned.status === 'succeeded' && selected.entry.registration.maxOutputBytes !== undefined) assertToolOutputBytes(child.returned.output, selected.entry.registration.maxOutputBytes);
           if (child.reception.status !== 'accepted' && child.reception.status !== 'handled') continue;
           const prior = child.reception.status === 'accepted' ? work.children.facts.accepted(child.ref, toolReception(selected.entry.name)) : work.children.facts.handled(child.ref, toolReception(selected.entry.name));
           if (prior.reference.collection !== receipt.reference.collection || prior.reference.id !== receipt.reference.id || prior.feedbackDigest !== feedbackDigest(feedback) || !equal(prior.operation, entry.receptions.find((item) => item.callId === call.id)?.operation)) throw new Error('Feedback differs from original tool reception');
@@ -416,7 +442,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       });
       return work.resources.model.preflight({ feedbackReservations, origin: state.origin, exchanges: state.exchanges, current, budgets, defer, ...(requestContext ? { context: requestContext } : {}) });
     }
-    async function processTools(work: Work, initial: State, refs: Refs): Promise<string> {
+    async function processTools(work: Work, initial: State, refs: Refs): Promise<Output> {
       let state = initial;
       if (!state.current) throw new Error('Missing model exchange');
       verifyOrigin(work, state);
@@ -430,6 +456,9 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       }
       const selectedCalls = calls.map((call) => selectTool(entries, catalog, call));
       const savedBoundary = state.deferred.find((boundary) => boundary.exchange.id === entry.id);
+      // A saved active relation is resumed separately. A fresh member must
+      // never be dispatched to rediscover an already installed effect.
+      if (calls.some((call, index) => index >= state.cursor && selectedCalls[index]?.kind === 'accepted' && !savedBoundary?.callIds.includes(call.id) && entry.feedback.some((feedback) => feedback.toolCallId === call.id))) throw new Error('Pending Tool member already has installed feedback');
       let boundary = savedBoundary;
       if (state.cursor < calls.length && !boundary) {
         const reason = await preflight(work, state, state.current, calls, selectedCalls, capacityPolicy === 'defer');
@@ -471,9 +500,16 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       }
       const exchanges = [...state.exchanges, state.current!];
       work.resources.exchanges.closed(state.origin, exchanges);
+      if (afterTools === 'return') {
+        // The existing tools point retains the final cursor and exact receipts.
+        // Re-entering it rechecks the same exchange without starting another model.
+        const prefix = { origin: state.origin, exchanges };
+        await work.resources.model.confirmPosition(prefix);
+        return checkOutput({ kind: 'tools-closed', prefix, ...(boundary ? { capacity: { ...boundary, exchange: state.current! } } : {}) });
+      }
       return startModel(work, { ...state, exchanges, current: null, cursor: 0, active: null }, refs);
     }
-    function prepare(work: Work, state: Prepared, refs: Refs): Promise<string> {
+    function prepare(work: Work, state: Prepared, refs: Refs): Promise<Output> {
       if (state.catalog !== catalog.digest) throw new Error('Tool fixed catalog or policy changed');
       const origin = work.resources.exchanges.begin(state.id, { request: work.input.request, catalog });
       return startModel(work, { ...state, origin, deferred: [], exchanges: [], current: null, cursor: 0, active: null }, refs);
@@ -483,7 +519,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       if (state.catalog !== catalog.digest || state.id !== origin.id || !equal(origin.request, work.input.request) || !equal(origin.catalog, catalog)) throw new Error('Tool fixed origin differs from its input or execution catalog');
       work.resources.exchanges.closed(state.origin, state.exchanges);
     }
-    const run: NonNullable<Group<ToolInput, string, ResourceValues>['run']> = (work) => {
+    const run: NonNullable<Group<ToolInput, Output, ResourceValues>['run']> = (work) => {
       inputCodec.encode(work.input);
       const state: Prepared = { id: randomUUID(), catalog: catalog.digest };
       const refs = selections(work);
@@ -496,17 +532,18 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
   }
 }
 
-function snapshotConfiguration<Definitions extends Readonly<Record<string, ChildCallable>>>(value: ToolConfiguration<Definitions>): ToolConfiguration<Definitions> {
+function snapshotConfiguration<Definitions extends Readonly<Record<string, ChildCallable>>, AfterTools extends 'continue' | 'return'>(value: ToolConfiguration<Definitions, AfterTools>): ToolConfiguration<Definitions, AfterTools> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || isOpaqueObject(value)) throw new TypeError('Tool configuration must be a data object');
   const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Object.getOwnPropertySymbols(value).length || Object.keys(descriptors).some((key) => !['tools', 'policyVersion', 'checkpoint', 'maxModelCalls', 'waitMs', 'budgets', 'imageContext', 'requestContext', 'capacityPolicy'].includes(key))) throw new TypeError('Unknown Tool configuration field');
+  if (Object.getOwnPropertySymbols(value).length || Object.keys(descriptors).some((key) => !['tools', 'policyVersion', 'checkpoint', 'maxModelCalls', 'waitMs', 'budgets', 'imageContext', 'requestContext', 'capacityPolicy', 'afterTools'].includes(key))) throw new TypeError('Unknown Tool configuration field');
   const result: Record<string, unknown> = {};
-  for (const key of ['tools', 'policyVersion', 'checkpoint', 'maxModelCalls', 'waitMs', 'budgets', 'imageContext', 'requestContext', 'capacityPolicy']) {
+  for (const key of ['tools', 'policyVersion', 'checkpoint', 'maxModelCalls', 'waitMs', 'budgets', 'imageContext', 'requestContext', 'capacityPolicy', 'afterTools']) {
     const field = Object.getOwnPropertyDescriptor(value, key);
     if ((!field && key in value) || (field && !('value' in field))) throw new TypeError('Tool configuration must use own data properties');
     if (field && !field.enumerable) throw new TypeError('Tool configuration fields must be enumerable');
     if (field) result[key] = field.value;
   }
+  if (result.afterTools !== undefined && result.afterTools !== 'continue' && result.afterTools !== 'return') throw new TypeError('Invalid Tool afterTools policy');
   if (result.capacityPolicy !== undefined && result.capacityPolicy !== 'fail' && result.capacityPolicy !== 'defer') throw new TypeError('Invalid Tool capacity policy');
   if (result.checkpoint !== undefined && typeof result.checkpoint !== 'boolean') throw new TypeError('Tool checkpoint must be boolean');
   if (result.imageContext !== undefined) result.imageContext = requireModelImageContext(result.imageContext);
@@ -521,5 +558,5 @@ function snapshotConfiguration<Definitions extends Readonly<Record<string, Child
     }
     result.budgets = Object.freeze(snapshot);
   }
-  return Object.freeze(result) as unknown as ToolConfiguration<Definitions>;
+  return Object.freeze(result) as unknown as ToolConfiguration<Definitions, AfterTools>;
 }

@@ -90,13 +90,19 @@ export class ModelExchanges {
     return Object.freeze({ collection: this.id, id: origin.id, digest: origin.digest });
   }
 
-  intake(originReference: ExchangeOriginReference, operation: ExchangeOperation, reply: ModelReply): ExchangeReference {
+  intake(originReference: ExchangeOriginReference, operation: ExchangeOperation, reply: ModelReply, expectedIndex?: number): ExchangeReference {
     return this.mutate(() => {
       const origin = this.origin(originReference);
       operation = requireExchangeOperation(operation);
       reply = requireModelReply(capture(reply));
       const key = canonical(operation);
       const previous = this.#operations.get(key);
+      if (expectedIndex !== undefined) {
+        // A surviving intake may be confirmed at the expected tail. Never
+        // append a second reply when the stored prefix has already advanced.
+        const ordered = this.#originEntries.get(origin.id)!;
+        if (!Number.isSafeInteger(expectedIndex) || expectedIndex < 0 || (previous ? ordered.length !== expectedIndex + 1 || ordered[expectedIndex] !== previous.id : ordered.length !== expectedIndex)) throw conflict('Model intake differs from the expected exchange position');
+      }
       if (previous) {
         const entry = this.#entries.get(previous.id)!;
         if (previous.callId !== undefined || entry.origin !== origin.id || !equalData(entry.reply, reply)) throw conflict('Intake differs from its fixed operation');

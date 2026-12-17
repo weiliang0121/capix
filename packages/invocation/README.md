@@ -2,6 +2,8 @@
 
 Invocation 管理一次调用的资源窗口、子调用关系、接纳、检查点活动与最终交付。
 
+同步观察器共享已固定的关系标识和 `change` 对象。前置观察器无法替换后续观察器收到的阶段或接纳值。框架保留原始错误引用，这项保护不递归冻结错误和外部能力。
+
 ## 安装与入口
 
 包使用 ESM，附带 TypeScript 类型声明。完整回归在 Node.js 22.23.2 上运行，支持范围为 Node.js `>=22.23.2`。其他 JavaScript 宿主按使用的入口配置所需能力。[宿主能力与验证范围](https://github.com/weiliang0121/capix/blob/main/docs/host-platforms.md)
