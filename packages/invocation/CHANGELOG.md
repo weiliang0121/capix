@@ -1,5 +1,11 @@
 # @weiliang0121/capix-invocation
 
+## 0.8.1
+
+### Patch Changes
+
+- 7db940e: 子调用关系事件的 `change` 在分发前固定，前置观察器无法改写后续观察器看到的接纳阶段或替换接纳输出。原始错误引用保持不变。
+
 ## 0.8.0
 
 ### Minor Changes
