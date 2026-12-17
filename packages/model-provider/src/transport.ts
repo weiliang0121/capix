@@ -39,7 +39,8 @@ export class ModelHttpTransport<R extends ModelReply> {
       throw new ProviderError('CONFIGURATION', 'A complete model HTTP endpoint is required');
     }
     if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.hash) throw new ProviderError('CONFIGURATION', 'A plain HTTP endpoint without embedded credentials or fragment is required');
-    if (typeof configuration.apiKey !== 'string' || !configuration.apiKey.trim() || /[\r\n]/.test(configuration.apiKey)) throw new ProviderError('CONFIGURATION', 'A model API key is required');
+    const { apiKey, fetch: fetcher = globalThis.fetch } = configuration;
+    if (typeof apiKey !== 'string' || !apiKey.trim() || /[^\t\x20-\x7e\x80-\xff]/u.test(apiKey)) throw new ProviderError('CONFIGURATION', 'A valid model API key header is required');
     if (typeof configuration.model !== 'string' || !configuration.model.trim()) throw new ProviderError('CONFIGURATION', 'A model name is required');
     const timeoutMs = configuration.timeoutMs ?? 60_000;
     const maxRequestBytes = configuration.maxRequestBytes === undefined ? valueLimit : configuration.maxRequestBytes;
@@ -47,11 +48,11 @@ export class ModelHttpTransport<R extends ModelReply> {
     if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes < 1 || maxRequestBytes > maximumModelRequestBytes || !Number.isSafeInteger(maxWireRequestBytes) || maxWireRequestBytes < 1 || maxWireRequestBytes > maximumModelWireRequestBytes) throw new ProviderError('CONFIGURATION', 'Request byte budgets must be positive integers within framework support bounds');
     const maxResponseBytes = configuration.maxResponseBytes ?? 2 * 1024 * 1024;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1) throw new ProviderError('CONFIGURATION', 'Positive bounded timeout and response byte limit are required');
-    if (configuration.fetch !== undefined && typeof configuration.fetch !== 'function') throw new ProviderError('CONFIGURATION', 'Fetch transport must be a function');
+    if (typeof fetcher !== 'function') throw new ProviderError('CONFIGURATION', 'Fetch transport must be a function');
     this.#configuration = Object.freeze({ endpoint: endpoint.href, timeoutMs, maxRequestBytes, maxWireRequestBytes, maxResponseBytes });
     this.#streamEndpoint = protocol.streamEndpoint?.(endpoint) ?? endpoint.href;
-    this.#fetch = configuration.fetch ?? globalThis.fetch;
-    this.#headers = { 'Content-Type': 'application/json', ...protocol.headers(configuration.apiKey) };
+    this.#fetch = fetcher;
+    this.#headers = { 'Content-Type': 'application/json', ...protocol.headers(apiKey) };
   }
 
   /** Uses the same fixed configuration and encoder as complete, without opening transport. */
@@ -91,15 +92,23 @@ export class ModelHttpTransport<R extends ModelReply> {
           controller.signal.throwIfAborted();
           notify({ kind: 'started', attempt });
           controller.signal.throwIfAborted();
-          let response: Response;
+          let pending: Promise<Response>;
           try {
-            response = await this.#fetch(streaming ? this.#streamEndpoint : this.#configuration.endpoint, {
+            pending = this.#fetch(streaming ? this.#streamEndpoint : this.#configuration.endpoint, {
               method: 'POST',
               redirect: 'error',
               headers: { ...this.#headers },
               body,
               signal: controller.signal,
             });
+          } catch (error) {
+            if (isRequestCancellation(error, controller.signal)) throw controller.signal.reason;
+            // A synchronous refusal by the host has no transport retry provenance.
+            throw new ProviderError('REQUEST', 'Model fetch failed before returning a promise');
+          }
+          let response: Response;
+          try {
+            response = await pending;
           } catch (error) {
             if (isRequestCancellation(error, controller.signal)) throw controller.signal.reason;
             // Transport errors may expose secrets through messages or causes.

@@ -182,6 +182,7 @@ export interface ModelHttpConfiguration {
   readonly maxResponseBytes?: number;
   /** Opt-in retries for generation-only endpoints; timeoutMs still bounds the whole call. */
   readonly retry?: ModelRetryOptions;
+  /** Throw synchronously to refuse an attempt locally. Rejected fetch promises are transport failures unless cancelled. */
   readonly fetch?: typeof fetch;
 }
 
