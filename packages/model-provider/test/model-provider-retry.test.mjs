@@ -55,6 +55,92 @@ test('retry is opt-in and maxAttempts includes the initial send', async () => {
   }
 });
 
+test('invalid HTTP credentials and missing fetch fail before any attempt', () => {
+  for (const apiKey of ['key\0', 'key\u001f', 'key\u007f', 'key\u0100', 'key\r\nvalue']) {
+    assert.throws(() => provider(globalThis.fetch, { apiKey, retry }), isCode('CONFIGURATION'));
+  }
+  assert.throws(() => provider(null, { retry }), isCode('CONFIGURATION'));
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = undefined;
+    assert.throws(() => provider(undefined, { retry }), isCode('CONFIGURATION'));
+    provider(original, { retry });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('synchronous fetch refusal is terminal and redacted even when it looks retryable', async () => {
+  for (const rejection of [new TypeError('private request detail'), new ProviderError('HTTP', 'private upstream detail', 503)]) {
+    const events = [];
+    let checks = 0;
+    const model = provider(
+      () => {
+        checks++;
+        throw rejection;
+      },
+      { retry },
+    );
+    await assert.rejects(model.complete({ messages }, { attempt: (value) => events.push(value) }), (error) => {
+      assert.ok(isCode('REQUEST')(error));
+      assert.equal(error.cause, undefined);
+      assert.equal(error.status, undefined);
+      assert.equal(error.diagnostic, undefined);
+      assert.doesNotMatch(String(error), /private/);
+      return true;
+    });
+    assert.equal(checks, 1);
+    assert.deepEqual(events, [
+      { kind: 'started', attempt: 1 },
+      { kind: 'failed', attempt: 1, failure: { code: 'REQUEST', phase: 'connect' } },
+    ]);
+  }
+});
+
+test('a local refusal after HTTP 503 stops before a second send and cannot trigger a third attempt', async () => {
+  const events = [];
+  let checks = 0;
+  let sends = 0;
+  const model = provider(
+    () => {
+      if (++checks === 2) throw new Error('binding changed');
+      sends++;
+      return Promise.resolve(new Response(null, { status: 503 }));
+    },
+    { retry },
+  );
+  await assert.rejects(model.complete({ messages, stream: true }, { attempt: (value) => events.push(value) }), isCode('REQUEST'));
+  assert.equal(checks, 2);
+  assert.equal(sends, 1);
+  assert.deepEqual(events, [
+    { kind: 'started', attempt: 1 },
+    { kind: 'failed', attempt: 1, failure: { code: 'HTTP', phase: 'http', status: 503 } },
+    { kind: 'retrying', attempt: 1, nextAttempt: 2, delayMs: 0 },
+    { kind: 'started', attempt: 2 },
+    { kind: 'failed', attempt: 2, failure: { code: 'REQUEST', phase: 'connect' } },
+  ]);
+});
+
+test('a synchronous fetch failure preserves cancellation only for the matching reason', async () => {
+  for (const related of [true, false]) {
+    const caller = new AbortController();
+    const reason = new Error('stop before sending');
+    const events = [];
+    const model = provider(
+      () => {
+        caller.abort(reason);
+        throw related ? reason : new Error('independent local failure');
+      },
+      { retry },
+    );
+    await assert.rejects(model.complete({ messages }, { signal: caller.signal, attempt: (value) => events.push(value) }), related ? (error) => error === reason : isCode('REQUEST'));
+    assert.deepEqual(events, [
+      { kind: 'started', attempt: 1 },
+      { kind: 'failed', attempt: 1, failure: related ? { code: 'CANCELLED', phase: 'cancelled' } : { code: 'REQUEST', phase: 'connect' } },
+    ]);
+  }
+});
+
 test('retry validates bounded integer settings before transport', () => {
   let sends = 0;
   const fetcher = async () => {
