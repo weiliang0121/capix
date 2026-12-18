@@ -18,7 +18,8 @@ import { Transcript, TranscriptFacts, TranscriptResource } from '@weiliang0121/c
 import { CallableRecordHelper, RecordBook, Recorder } from '@weiliang0121/capix-records';
 import { readOutput, validateExecutionRecordSnapshot, validateInvocationRecordValue } from '@weiliang0121/capix-records/data';
 import { z } from 'zod';
-import { Tool, ToolModelResource } from '@weiliang0121/capix-tool';
+import { Tool, ToolModelResource, prepareToolCalls as rootPrepareToolCalls } from '@weiliang0121/capix-tool';
+import { prepareToolCalls } from '@weiliang0121/capix-tool/calls';
 import { ModelExchanges, ModelExchangeResource } from '@weiliang0121/capix-model-exchanges';
 import { AnthropicMessagesProvider, GeminiGenerateContentProvider, OpenAIResponsesProvider, modelReplyUsage, requireModelRequest, requireModelReply } from '@weiliang0121/capix-model-provider';
 import { MemoryCheckpointStore, cloneCheckpointHead } from '@weiliang0121/capix-checkpoint';
@@ -262,11 +263,19 @@ const lookup = new Node({
     return { text: `translated:${work.input.key}` };
   },
 });
-const tool = new Tool({
-  policyVersion: 'release.consumer.v1',
-  requestContext: { maxBytes: 1024 },
-  tools: { lookup: { node: lookup, description: 'Look up a local word', input: z.strictObject({ key: z.string() }), result: { succeeded: (value) => ({ status: 'ok', content: [{ kind: 'text', text: value.text }] }) } } },
-});
+const tools = { lookup: { node: lookup, description: 'Look up a local word', input: z.strictObject({ key: z.string() }), result: { succeeded: (value) => ({ status: 'ok', content: [{ kind: 'text', text: value.text }] }) } } };
+assert.equal(prepareToolCalls, rootPrepareToolCalls);
+const options = { policyVersion: 'release.consumer.v1', tools };
+const prepared = prepareToolCalls(options);
+assert.deepEqual(
+  prepared.catalog.tools.map((entry) => entry.name),
+  ['lookup'],
+);
+const selection = prepared.checkToolCall({ kind: 'tool-call', id: 'preview', name: 'lookup', arguments: { encoding: 'json-text', text: '{"key":"hello"}' } });
+assert.equal(selection.kind, 'accepted');
+assert.equal(selection.name, 'lookup');
+assert.deepEqual({ ...selection.input }, { key: 'hello' });
+const tool = new Tool({ ...options, requestContext: { maxBytes: 1024 } });
 assert.ok(tool instanceof Group, 'Tool shares distributed structure class identity');
 const toolScene = new Scene().add({ tool });
 toolScene.run = (work) => work.children.tool.invoke(work.input);

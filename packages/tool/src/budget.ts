@@ -52,10 +52,12 @@ export function assertToolReplyBytes(reply: ModelReply, budgets: Pick<ToolByteBu
   return reply;
 }
 export function assertToolFeedbackBytes(toolCallId: string, result: ToolResult, budgets: Pick<ToolByteBudgets, 'maxFeedbackBytes'>, phase: ToolBudgetError['phase'] = 'actual'): ToolResult {
+  const limit = budgets.maxFeedbackBytes;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2 * 1024 * 1024) throw new RangeError('Invalid tool feedback byte limit');
   if (typeof toolCallId !== 'string' || !toolCallId.trim() || toolCallId.length > 512) throw new TypeError('Tool feedback identity cannot be stored in its exchange');
   requireToolResult(result);
   const feedback = requireToolFeedback({ toolCallId, ...result });
-  within('TOOL_FEEDBACK_LIMIT', bytes(feedback), budgets.maxFeedbackBytes, phase);
+  within('TOOL_FEEDBACK_LIMIT', bytes(feedback), limit, phase);
   return result;
 }
 /** Tool implementations call this before their own checkpoint/output. The parent check is later. */

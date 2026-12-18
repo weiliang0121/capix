@@ -1,6 +1,6 @@
 # @weiliang0121/capix-tool
 
-Tool 将登记的 Node 或 Group 作为模型可选择的工具，串行执行调用并将反馈写回同一个交换起点。
+用 `prepareToolCalls` 从声明生成模型工具目录，逐项核验模型提议。需要完整串行循环时，`Tool` 预设在这套能力之上登记 Node 或 Group，执行调用并将反馈写回同一个交换起点。
 
 ## 安装与入口
 
@@ -10,7 +10,8 @@ Tool 将登记的 Node 或 Group 作为模型可选择的工具，串行执行�
 npm install @weiliang0121/capix-tool
 ```
 
-- `@weiliang0121/capix-tool` 提供 `Tool` 预设、模型资源端点、预算及恢复契约。
+- `@weiliang0121/capix-tool/calls` 提供 `prepareToolCalls`、声明与预检类型、`assertToolFeedbackBytes`、`assertToolOutputBytes` 和 `ToolBudgetError`。
+- `@weiliang0121/capix-tool` 导出相同的 Tool Call 能力，另提供 `Tool` 预设、模型资源端点、预算及恢复契约。
 
 下文的结构定义与资源登记示例还直接导入 Zod、结构、资源、运行时、交互和两个模型包。在使用这两个示例的项目中一并安装这些依赖。
 
@@ -18,7 +19,20 @@ npm install @weiliang0121/capix-tool
 npm install zod@4.6.5 @weiliang0121/capix-structure @weiliang0121/capix-resources @weiliang0121/capix-runtime @weiliang0121/capix-interaction @weiliang0121/capix-model-provider @weiliang0121/capix-model-exchanges
 ```
 
-## 用法
+## 独立使用 Tool Call
+
+`prepareToolCalls({ tools, policyVersion, imageContext? })` 只需每项的 `description` 和 Zod `input`。也可以直接传入已有的 `ToolMembers` 作为 `tools`。准备阶段只提取模型声明，不登记成员、不运行结果映射。独立工具名遵守模型协议，完整预设另有结构成员名限制。
+
+- `catalog.tools` 用于模型请求，完整的 `catalog` 可传给 `ModelExchanges.begin`。目录是固定数据，不包含节点或函数。
+- `checkToolCall(call)` 同步检查一条由 Provider 接纳的原生调用。通过时返回 `{ kind: 'accepted', name, input }`，TypeScript 可按名称收窄参数。拒绝时返回 `{ kind: 'rejected', result }`，其中 `result` 是下文的预检错误反馈。
+- 通过预检只说明名称和参数符合声明。调用方负责绑定相应成员、复核授权、决定批次策略、执行和闭合反馈。预检不会产生子调用接纳回执。
+- `assertToolFeedbackBytes(call.id, result, { maxFeedbackBytes })` 校验包含调用 ID 的完整反馈 JSON 字节数，成功时返回原结果。执行结果和预检拒绝都可检查。限额由调用方根据成员与全局预算确定。
+
+独立目录摘要覆盖声明顺序、公开 Schema、预检版本、`policyVersion` 和图片策略。Schema 和闭包行为由作者维护，变更细化规则或自定义策略时应更新 `policyVersion`。完整预设沿用自己的摘要，另核对成员、预算、推进和恢复契约。两种目录的模型声明可以相同，摘要不可互换。
+
+[可运行示例](https://github.com/weiliang0121/capix/blob/main/examples/tool-calls.mjs) 展示了普通 Group 如何在第一项执行前拒绝存在无效参数的批次。
+
+## 使用完整 Tool 预设
 
 ```ts
 import { z } from 'zod';

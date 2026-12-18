@@ -1,6 +1,6 @@
 # 原生模型工具调用
 
-CAPiX 使用三个独立包组合工具调用：Provider 负责模型协议，ModelExchanges 保存固定起点与交换事实，Tool 是串行推进的普通 Group 预设。工具是已登记的 Node / Group，使用自己的资源；模型给出的名称与参数不会直接成为资源权限。
+Provider 负责模型协议，ModelExchanges 保存固定起点与交换事实。`capix-tool/calls` 供任意结构生成工具目录和预检单条提议。完整的 Tool 预设直接复用这套能力，用普通 Group 串行推进。执行权限来自结构登记与资源供给。
 
 ## 责任与调用关系
 
@@ -44,6 +44,14 @@ Chat Completions 的 `stop`、`tool_calls`，Messages 的 `end_turn`、`stop_seq
 
 公开 requireModelRequest / requireModelReply / requireToolResult / requireToolFeedback / requireModelExchange 在接纳边界完整核验，返回原对象、不冻结或缓存对可变对象的信任；Provider 生成的回复已深冻结。未知字段／版本、重复调用 ID、不完整反馈、getter、循环和非 JSON 值拒绝，错误不含传入正文。原生检查拒绝 Proxy，采用作者保证模式时由宿主提供无代理的数据。[宿主对象检查](runtime-boundaries.md#宿主对象检查)
 
+## 单独使用目录和预检
+
+从 `@weiliang0121/capix-tool/calls` 或包根导入 `prepareToolCalls`。传入 `tools`、`policyVersion` 及可选的 `imageContext`。每项只需描述和输入 Schema，也可以复用同一份完整成员声明。准备过程不占用任何节点。
+
+`catalog` 是可以交给交换实体的固定数据。`checkToolCall` 只检查 Provider 已接纳的原生提议，通过时返回名称和参数，拒绝时生成受控的错误反馈。完整 Tool 在成功分支将名称关联到登记的 `entry`，继续使用原有的 `tool.checkToolCall` 返回形状。预检通过、资源授权和子调用结果接纳分别核验。
+
+自定义结构可在全批通过预检后再执行第一项。它自己决定是否纠正、是否继续、何时闭合反馈以及需要哪些恢复凭据。独立目录摘要覆盖声明和预检策略，完整预设还绑定执行与恢复配置。相同的模型声明不能证明两套执行策略可以互相恢复。[普通 Group 整批预检示例](./examples/runtime.md#让普通-group-自己决定是否执行整批调用) · [独立入口与预设对照回归](../packages/tool/test/calls.test.mjs)
+
 ## 工具登记与业务失败
 
 `new Tool({tools,policyVersion})` 中每个键同时是模型名称与结构成员选择名。登记包含 node、description、input Schema 和 result.succeeded，可选 `result.failed`、`maxOutputBytes` 和 `maxFeedbackBytes`。构造固定配置，一棵树内成员实例唯一；不需要额外工厂、重复 add 或专用 installer。
@@ -54,7 +62,7 @@ Schema 的解析结果应是与固定模型参数相等的普通 JSON 数据，�
 
 普通业务失败只有显式 result.failed 才映射为反馈。取消、装配、捕获、CP、严格观测及持久故障受保护，不交给模型决定能否继续；子失败已 handled 也不变成子成功。结果映射必须纯且无副作用；允许异步，但尚未保存的接纳在恢复时可能重新执行映射，不能据此承诺幂等。
 
-policyVersion 覆盖 Schema 之外的细化和映射语义。目录摘要还包含 Schema、成员顺序／种类／CP 契约与预算；Zod 升级可能改变摘要并拒绝原恢复依据。同版本任意改变业务实现不在自动可检测承诺内。
+policyVersion 覆盖 Schema 之外的细化和映射语义。完整 Tool 的目录摘要还包含 Schema、成员顺序／种类／CP 契约与预算；Zod 升级可能改变摘要并拒绝原恢复依据。同版本任意改变业务实现不在自动可检测承诺内。
 
 ## 固定起点与交换实体
 

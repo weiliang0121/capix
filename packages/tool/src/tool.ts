@@ -6,12 +6,13 @@ import type { ChildReceptionPermit } from '@weiliang0121/capix-contracts';
 import { z } from 'zod';
 import { cloneCheckpointValue } from '@weiliang0121/capix-checkpoint';
 import { maximumModelExchangeBytes, maximumModelWireRequestBytes, modelReplyText, requireModelRequest, type ModelToolCall } from '@weiliang0121/capix-model-provider';
-import { ModelExchangeResource, requireExchangeOriginReference, requireExchangeReference, requireModelImageContext, feedbackDigest, requireExchangeIntakeReceipt, requireExchangeFeedbackReceipt, type ExchangeReference, type ExchangeOriginReference } from '@weiliang0121/capix-model-exchanges';
+import { ModelExchangeResource, requireExchangeOriginReference, requireExchangeReference, feedbackDigest, requireExchangeIntakeReceipt, requireExchangeFeedbackReceipt, type ExchangeReference, type ExchangeOriginReference } from '@weiliang0121/capix-model-exchanges';
 import type { ResourcesOf } from '@weiliang0121/capix-resources';
 import { Group, checkpointPoint, childReferences, reception, type ChildCallable, type ChildReference, type ChildCall, type GroupWork, type ResumeWork, type CheckpointFacts, type ChildReferenceSlot, type CheckpointSelection, type CheckpointCodec } from '@weiliang0121/capix-structure';
 import { codec } from './codec.js';
 import { createToolCompletion, ToolModelResource, type ToolCompletion } from './model.js';
-import { createToolCatalog, selectTool, toolEntries, type ToolCatalog, type ToolSelection } from './catalog.js';
+import { prepareToolCalls, type ToolCatalog } from './calls.js';
+import { presetCatalog, toolEntries, type ToolSelection } from './members.js';
 import type { ToolConfiguration, ToolInput, ToolMembers, ToolOutput } from './types.js';
 import { assertToolFeedbackBytes, assertToolReplyBytes, assertToolOutputBytes, resolveToolBudgets, ToolBudgetError, type ToolByteBudgets } from './budget.js';
 import { assertToolContextText, requireToolRequestContext, type ToolCapacityBoundary } from './context.js';
@@ -139,15 +140,21 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
     this.tools = Object.freeze(Object.fromEntries(entries.map((entry) => [entry.name, entry.registration]))) as ToolMembers<Definitions>;
     Object.defineProperty(this, 'tools', { value: this.tools, enumerable: true, writable: false, configurable: false });
     const requestContext = options.requestContext;
-    const catalog = (this.catalog = createToolCatalog(entries, options.policyVersion, { capacityPolicy, ...(afterTools === 'return' ? { afterTools } : {}), maxModelCalls: this.maxModelCalls, waitMs: this.waitMs, budgets: this.budgets, ...(options.imageContext === undefined ? {} : { imageContext: options.imageContext }), ...(requestContext ? { requestContext } : {}) }));
-    this.checkToolCall = (call) => selectTool(entries, catalog, call);
+    const preparedCalls = prepareToolCalls({ tools: this.tools, policyVersion: options.policyVersion, imageContext: options.imageContext });
+    const catalog = (this.catalog = presetCatalog(preparedCalls.catalog, entries, { capacityPolicy, ...(afterTools === 'return' ? { afterTools } : {}), maxModelCalls: this.maxModelCalls, waitMs: this.waitMs, budgets: this.budgets, ...(requestContext ? { requestContext } : {}) }));
+    const tools = new Map(entries.map((entry) => [entry.name, entry]));
+    function checkToolCall(call: ModelToolCall): ToolSelection {
+      const selection = preparedCalls.checkToolCall(call);
+      if (selection.kind === 'rejected') return selection;
+      return { kind: 'accepted', entry: tools.get(selection.name)!, input: selection.input };
+    }
+    this.checkToolCall = checkToolCall;
     Object.defineProperty(this, 'checkToolCall', { value: this.checkToolCall, enumerable: false, writable: false, configurable: false });
     const inputCodec = inputCodecFor(catalog);
     for (const name of ['catalog', 'maxModelCalls', 'waitMs', 'recoverable', 'budgets'] as const) Object.defineProperty(this, name, { value: this[name], enumerable: true, writable: false, configurable: false });
     const completion = createToolCompletion(this.recoverable, catalog, budgets, this.waitMs, requestContext);
     this.stages = Object.freeze({ model: completion.id, tools: Object.freeze(entries.map((entry) => Object.freeze({ structureId: entry.registration.node.id, name: entry.name }))) });
     Object.defineProperty(this, 'stages', { value: this.stages, enumerable: true, writable: false, configurable: false });
-    const tools = new Map(entries.map((entry) => [entry.name, entry]));
     const modelReception = reception(completion, intakeCodec);
     const toolReceptions = new Map(entries.map((entry) => [entry.name, reception(entry.registration.node, feedbackCodec)]));
     const slots: Slots = Object.freeze(Object.fromEntries([['models', childReferences(completion)], ...entries.map((entry) => [entry.name, childReferences(entry.registration.node)])]));
@@ -262,7 +269,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       for (let index = 0; index < state.cursor; index++) {
         const call = calls[index]!;
         if (state.deferred.some((boundary) => boundary.exchange.id === state.current!.id && boundary.callIds.includes(call.id))) continue;
-        const selected = selectTool(entries, catalog, call);
+        const selected = checkToolCall(call);
         if (selected.kind === 'rejected') continue;
         const found = facts.references[selected.entry.name]?.find((fact) => fact.order > child.order && fact.key === call.id && equal(fact.input, selected.input));
         if (!found) throw new Error('Processed tool has no exact child');
@@ -272,7 +279,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       if (state.active) {
         const call = calls[state.cursor];
         const relation = facts.references[state.active.name]?.[state.active.index];
-        const selected = call && selectTool(entries, catalog, call);
+        const selected = call && checkToolCall(call);
         if (!call || selected?.kind !== 'accepted' || selected.entry.name !== state.active.name || call.id !== state.active.callId || !relation || relation.order <= child.order || relation.key !== call.id || !equal(relation.input, selected.input)) throw new Error('Active tool differs from fixed model request');
       }
     }
@@ -349,14 +356,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
       if (!fact.returned && state.current) {
         const entry = work.resources.exchanges.read(state.origin, state.current, false);
         const calls = entry.reply.output.filter((item) => item.kind === 'tool-call');
-        await preflight(
-          work,
-          state,
-          state.current,
-          calls,
-          calls.map((call) => selectTool(entries, catalog, call)),
-          false,
-        );
+        await preflight(work, state, state.current, calls, calls.map(checkToolCall), false);
       }
       return receiveTool(work, state, refs, work.children.resume(ref));
     }
@@ -392,7 +392,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
             assertToolFeedbackBytes(call.id, capacityFeedback(boundary), { maxFeedbackBytes: tools.get(call.name)?.registration.maxFeedbackBytes ?? budgets.maxFeedbackBytes });
             continue;
           }
-          const selected = selectTool(entries, catalog, call);
+          const selected = checkToolCall(call);
           assertToolFeedbackBytes(feedback.toolCallId, { status: feedback.status, content: feedback.content }, { maxFeedbackBytes: tools.get(call.name)?.registration.maxFeedbackBytes ?? budgets.maxFeedbackBytes });
           if (selected.kind === 'rejected') {
             if (!equal(feedback, { toolCallId: call.id, ...selected.result }) || entry.receptions.some((receipt) => receipt.callId === call.id)) throw new Error('Precheck feedback differs from fixed policy');
@@ -454,7 +454,7 @@ export class Tool<const Definitions extends Readonly<Record<string, ChildCallabl
         save(work, 'completed', state, refs);
         return value;
       }
-      const selectedCalls = calls.map((call) => selectTool(entries, catalog, call));
+      const selectedCalls = calls.map(checkToolCall);
       const savedBoundary = state.deferred.find((boundary) => boundary.exchange.id === entry.id);
       // A saved active relation is resumed separately. A fresh member must
       // never be dispatched to rediscover an already installed effect.
@@ -546,7 +546,6 @@ function snapshotConfiguration<Definitions extends Readonly<Record<string, Child
   if (result.afterTools !== undefined && result.afterTools !== 'continue' && result.afterTools !== 'return') throw new TypeError('Invalid Tool afterTools policy');
   if (result.capacityPolicy !== undefined && result.capacityPolicy !== 'fail' && result.capacityPolicy !== 'defer') throw new TypeError('Invalid Tool capacity policy');
   if (result.checkpoint !== undefined && typeof result.checkpoint !== 'boolean') throw new TypeError('Tool checkpoint must be boolean');
-  if (result.imageContext !== undefined) result.imageContext = requireModelImageContext(result.imageContext);
   if (result.requestContext !== undefined) result.requestContext = requireToolRequestContext(result.requestContext);
   if (result.budgets !== undefined) {
     const budgets = result.budgets;
