@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./calls": {
+      "types": "./dist/calls.d.ts",
+      "import": "./dist/calls.js"
     }
   },
   "scripts": {
@@ -26,7 +30,7 @@
     "@weiliang0121/capix-structure": "workspace:*",
     "zod": "4.6.5"
   },
-  "description": "A native model tool-calling Group preset for CAPiX.",
+  "description": "Reusable native tool-call declarations and preflight checks, plus the CAPiX Tool Group preset.",
   "license": "MIT",
   "author": "wei.liang (https://github.com/weiliang0121)",
   "repository": {

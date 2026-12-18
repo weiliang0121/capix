@@ -14,6 +14,7 @@ import { CallableBuilder, type InvocationCapabilities } from '@weiliang0121/capi
 import { invocationRecording } from '@weiliang0121/capix-recording';
 import { z } from 'zod';
 import { Tool, type ToolMember, type ToolRequestContext, type ToolContextPreparation, type ToolModelSource } from '@weiliang0121/capix-tool';
+import { prepareToolCalls } from '@weiliang0121/capix-tool/calls';
 import { FactType } from '@weiliang0121/capix-changes';
 import type { ResourceEventConsumer } from '@weiliang0121/capix-resources';
 import { MemoryCheckpointStore } from '@weiliang0121/capix-checkpoint';
@@ -157,6 +158,11 @@ const hoistedMember = {
   input: z.strictObject({ key: z.string() }),
   result: { succeeded: (value) => ({ status: 'ok', content: [{ kind: 'text', text: value.text }] }) },
 } satisfies ToolMember<typeof hoistedLookup>;
+const preparedCalls = prepareToolCalls({ policyVersion: 'release.hoisted.v1', tools: { lookup: { description: hoistedMember.description, input: hoistedMember.input } } });
+const preparedSelection = preparedCalls.checkToolCall({ kind: 'tool-call', id: 'preview', name: 'lookup', arguments: { encoding: 'json-text', text: '{"key":"hello"}' } });
+if (preparedSelection.kind === 'accepted') {
+  void [preparedSelection.name, preparedSelection.input];
+}
 const hoistedTool = new Tool({ policyVersion: 'release.hoisted.v1', tools: { lookup: hoistedMember } });
 const toolScene = new Scene<CallableInput<typeof inlineTool>, string>().add({ tool: inlineTool });
 toolScene.run = (work) => work.children.tool.invoke(work.input);

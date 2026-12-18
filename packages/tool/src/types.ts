@@ -1,16 +1,14 @@
 import type { CallableInput, CallableOutput, Stable } from '@weiliang0121/capix-contracts';
 import type { ChildCallable } from '@weiliang0121/capix-structure';
 import type { ModelRequest, ToolResult } from '@weiliang0121/capix-model-provider';
-import type { z } from 'zod';
+import type { ToolCallDefinition } from './catalog.js';
 import type { ExchangePrefix, ModelImageContext } from '@weiliang0121/capix-model-exchanges';
 import type { ToolByteBudgets } from './budget.js';
 import type { ToolCapacityBoundary, ToolRequestContext } from './context.js';
 
 /** Member policy, not another callable or a registration lifetime. */
-export interface ToolMember<Member extends ChildCallable> {
+export interface ToolMember<Member extends ChildCallable> extends ToolCallDefinition<CallableInput<NoInfer<Member>>> {
   readonly node: Member;
-  readonly description: string;
-  readonly input: z.ZodType<CallableInput<NoInfer<Member>>>;
   /** Enforce this inside the member before its own checkpoint; Tool checks the return too. */
   readonly maxOutputBytes?: number;
   /** Complete feedback JSON, including call ID; defaults to budgets.maxFeedbackBytes. */

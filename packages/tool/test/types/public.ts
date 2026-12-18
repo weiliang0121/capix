@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Stable } from '@weiliang0121/capix-contracts';
 import { Node, Scene, Runner, Resources } from '@weiliang0121/capix-runtime';
 import { Tool, observeToolFeedback, type ToolHandoff, type ToolMember } from '@weiliang0121/capix-tool';
+import { prepareToolCalls, type ToolCallSelection } from '@weiliang0121/capix-tool/calls';
 import type { ToolResult } from '@weiliang0121/capix-model-provider';
 
 const lookup = new Node<{ key: string }, { rows: { text: string }[] }>({ run: (work) => ({ rows: [{ text: work.input.key }] }) });
@@ -100,3 +101,34 @@ const textOnly: Promise<string> = response;
 new Tool({ policyVersion: 'step.v1', afterTools: 'pause', tools: { lookup: explicit } });
 void closedOrText;
 void textOnly;
+
+const definitions = { lookup: explicit, count: { description: 'Count', input: z.strictObject({ limit: z.number() }) } };
+const prepared = prepareToolCalls({ tools: definitions, policyVersion: 'declared.v1' });
+const selected: ToolCallSelection<typeof definitions> = prepared.checkToolCall({ kind: 'tool-call', id: 'x', name: 'lookup', arguments: { encoding: 'json-text', text: '{}' } });
+if (selected.kind === 'accepted') {
+  if (selected.name === 'lookup') {
+    const key: string = selected.input.key;
+    void key;
+    // @ts-expect-error Each name narrows its own input.
+    void selected.input.limit;
+  } else {
+    const limit: number = selected.input.limit;
+    void limit;
+  }
+  // @ts-expect-error Protocol preflight does not expose structural members.
+  void selected.entry;
+} else {
+  const rejection: ToolResult = selected.result;
+  void rejection;
+}
+// @ts-expect-error Definitions must include a schema.
+prepareToolCalls({ tools: { lookup: { description: 'Lookup' } }, policyVersion: 'bad' });
+// @ts-expect-error Loop policy belongs to the preset.
+prepareToolCalls({ tools: definitions, policyVersion: 'bad', afterTools: 'return' });
+
+declare const alternatives: Pick<typeof definitions, 'lookup'> | Pick<typeof definitions, 'count'>;
+const alternative = prepareToolCalls({ tools: alternatives, policyVersion: 'branches.v1' }).checkToolCall({ kind: 'tool-call', id: 'alt', name: 'count', arguments: { encoding: 'json-value', value: { limit: 1 } } });
+if (alternative.kind === 'accepted') {
+  const value: string | number = alternative.name === 'lookup' ? alternative.input.key : alternative.input.limit;
+  void value;
+}
