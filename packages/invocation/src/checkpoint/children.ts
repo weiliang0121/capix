@@ -1,6 +1,6 @@
 import { isEqual } from 'es-toolkit';
-import type { CheckpointChild, CheckpointHead, InvocationCheckpointFrame } from '@weiliang0121/capix-checkpoint';
-import { cloneCheckpointHead, cloneCheckpointValue } from '@weiliang0121/capix-checkpoint';
+import type { CheckpointChild, CheckpointDelivery, CheckpointHead, CheckpointImage, CheckpointReference, InvocationCheckpointFrame } from '@weiliang0121/capix-checkpoint';
+import { checkpointReferenceChild, cloneCheckpointHead, cloneCheckpointImage, cloneCheckpointValue } from '@weiliang0121/capix-checkpoint';
 import { checkpointTarget } from './target.js';
 import type { CheckpointBinding } from './work.js';
 import type { InvocationContext } from '../context/context.js';
@@ -14,17 +14,66 @@ import type { CheckpointCodec } from '@weiliang0121/capix-contracts';
 import { checkpointDataEqual, encodeCheckpointData } from './data.js';
 import { InvocationCancelled } from '../invocation/cancellation.js';
 
-/** Interpret saved evidence only; installing a target and its relationship belongs to the parent call. */
-export function resolveCheckpointChild(saved: CheckpointChild, value?: CheckpointHead): { readonly kind: 'continuation' } | { readonly kind: 'delivery'; readonly child: CheckpointChild } {
-  if (saved.state.kind === 'failed') throw new Error('Historical failed child cannot be resumed');
-  if (saved.state.kind === 'returned' && saved.state.reception.kind === 'failed') throw new Error('Historical failed child reception cannot be resumed');
-  if (saved.state.kind !== 'waiting') return { kind: 'delivery', child: saved };
-  if (!value) throw new Error('Waiting child has no durable continuation; execution is unknown');
+type SavedChildInspection = { readonly child: CheckpointChild } & ({ readonly kind: 'failed' } | { readonly kind: 'reception-failed' } | { readonly kind: 'returned' } | { readonly kind: 'missing' } | { readonly kind: 'mismatch' } | { readonly kind: 'cancelled' } | { readonly kind: 'continuation'; readonly image: CheckpointImage } | { readonly kind: 'delivery'; readonly delivery: Extract<CheckpointDelivery, { status: 'succeeded' }> });
+
+/** The child is always the original parent-owned fact. Delivery does not imply reception. */
+export type CheckpointChildInspection = { readonly kind: 'invalid-parent' } | { readonly kind: 'invalid-reference' } | { readonly kind: 'invalid-head'; readonly child: CheckpointChild } | SavedChildInspection;
+
+/** Inspect one exact relation without reading a store, decoding a value or installing a call. */
+export function inspectCheckpointChild(parentImage: CheckpointImage, ref: CheckpointReference, childHead?: CheckpointHead): CheckpointChildInspection {
+  let parent: CheckpointImage;
+  try {
+    parent = cloneCheckpointImage(parentImage);
+  } catch {
+    return Object.freeze({ kind: 'invalid-parent' });
+  }
+  let child: CheckpointChild;
+  try {
+    child = checkpointReferenceChild(cloneCheckpointValue(ref), parent.frame.children);
+  } catch {
+    return Object.freeze({ kind: 'invalid-reference' });
+  }
+  try {
+    return Object.freeze(inspectSavedChild(child, childHead));
+  } catch {
+    return Object.freeze({ kind: 'invalid-head', child });
+  }
+}
+
+/** Only a waiting relation needs child evidence. An open head still needs its own declaration check. */
+function inspectSavedChild(child: CheckpointChild, value?: CheckpointHead): SavedChildInspection {
+  if (child.state.kind === 'failed') return { kind: 'failed', child };
+  if (child.state.kind === 'returned') return { kind: child.state.reception.kind === 'failed' ? 'reception-failed' : 'returned', child };
+  if (value === undefined) return { kind: 'missing', child };
   const head = cloneCheckpointHead(value);
-  if (!isEqual(head.image.frame.owner, saved.identity) || !checkpointDataEqual(head.image.frame.input, saved.input) || !isEqual(head.image.contract, saved.contract)) throw new Error('Child checkpoint differs from parent-owned identity');
-  if (!head.delivery) return { kind: 'continuation' };
-  if (head.delivery.status !== 'succeeded') throw new Error('Failed or cancelled child cannot be resumed');
-  return { kind: 'delivery', child: { ...saved, state: { kind: 'returned', output: head.delivery.output, progress: head.delivery.progress, reception: { kind: 'pending' } } } };
+  if (!isEqual(head.image.frame.owner, child.identity) || !checkpointDataEqual(head.image.frame.input, child.input) || !isEqual(head.image.contract, child.contract)) return { kind: 'mismatch', child };
+  if (!head.delivery) return { kind: 'continuation', child, image: head.image };
+  if (head.delivery.status !== 'succeeded') return { kind: head.delivery.status, child };
+  return { kind: 'delivery', child, delivery: head.delivery };
+}
+
+/** Only formal restoration projects an independent delivery into a pending parent reception. */
+export function resolveCheckpointChild(saved: CheckpointChild, value?: CheckpointHead): { readonly kind: 'continuation' } | { readonly kind: 'delivery'; readonly child: CheckpointChild } {
+  // Preserve the live path's missing-record error even for a falsy result from a nonconforming store.
+  const result = inspectSavedChild(saved, value || undefined);
+  switch (result.kind) {
+    case 'failed':
+    case 'cancelled':
+      if (saved.state.kind === 'failed') throw new Error('Historical failed child cannot be resumed');
+      throw new Error('Failed or cancelled child cannot be resumed');
+    case 'reception-failed':
+      throw new Error('Historical failed child reception cannot be resumed');
+    case 'missing':
+      throw new Error('Waiting child has no durable continuation; execution is unknown');
+    case 'mismatch':
+      throw new Error('Child checkpoint differs from parent-owned identity');
+    case 'continuation':
+      return { kind: 'continuation' };
+    case 'returned':
+      return { kind: 'delivery', child: saved };
+    case 'delivery':
+      return { kind: 'delivery', child: { ...saved, state: { kind: 'returned', output: result.delivery.output, progress: result.delivery.progress, reception: { kind: 'pending' } } } };
+  }
 }
 
 /** Decode once: both the target and its relation retain the same delivered value. */

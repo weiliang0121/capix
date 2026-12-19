@@ -76,6 +76,21 @@ CP 保存或最终交付落盘失败不属于可由业务 `result.failed` 处理
 
 若 Group 交付的是后代 Node 的失败，直接关系仍属于 Group，失败诊断保留真实 Node 的 `failure.contextId`。该诊断 ID 只解释来源，不能作为父层直接子引用；`refs`、接收契约和恢复目标仍按完整直接关系精确核对。闭包不会被持久化：业务必须注册明确的点和续接处理，并在保存点之后使用已保存事实推进。
 
+## 接管前核对子调用
+
+从 `@weiliang0121/capix-runtime` 或 `@weiliang0121/capix-invocation` 导入 `inspectCheckpointChild(parentImage, ref, childHead?)`。宿主提供固定父镜像和要检查的直接子引用。函数只解释这一条关系，既不读写 Store，也不创建调用。它与 `children.resume` 共用父子关系判定。按 `kind` 处理结果。
+
+| kind                                                              | 依据与后续处理                                                                                                         |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `returned`                                                        | 父镜像已有返回，直接查看 `child.state` 的接纳进度，无须读取子记录。                                                    |
+| `missing`                                                         | 父仍等待，尚未提供子记录。宿主可按 `child.identity.contextId` 读取后再检查。若确实缺失，执行结果未知，不能据此重做。   |
+| `continuation`                                                    | 子记录的归属、原始输入与契约匹配。返回的 `image` 是开放候选，还要核对子声明和业务条件。                                |
+| `delivery`                                                        | 子记录已有成功交付。单独提供固定的 `delivery`，父层的 `child` 仍处于等待状态。正式复用时还需按绑定解码，父层独立接纳。 |
+| `failed`、`cancelled`、`reception-failed`                         | 查看父记录保留的失败与处理事实，或等待期间的子终态。不得复活失败或取消的调用。                                         |
+| `invalid-parent`、`invalid-reference`、`invalid-head`、`mismatch` | 父镜像、引用、子 Head 无效，或子记录与父关系不符。保留原材料并停止该次续接。                                           |
+
+同一成员的多次调用必须分别使用准确引用。框架不替宿主选择要续接的关系，也不会从成功交付推断外部效果。
+
 ## 内核事实与保存
 
 持久契约见 [checkpoint/contract.ts](../packages/checkpoint/src/contract.ts)，运行安装与观测见 [invocation checkpoint/contract.ts](../packages/invocation/src/checkpoint/contract.ts)，作者配置见 [structure definition/checkpoint.ts](../packages/structure/src/definition/checkpoint.ts)。调用事实与业务 state 分开，逻辑镜像包含全部直接子关系，热保存只发布变化，不做正文裁剪。支持运行点、等待关系、成功返回/接纳关系和已经完成处理的子失败。业务循环进度属于 point state；它不重建活异常、不让失败子调用复活。尚未处理或正在处理的失败、结构故障及取消不能当作开放恢复点。
