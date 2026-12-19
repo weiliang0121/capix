@@ -35,3 +35,4 @@ export { isNonEmptyArray, hasUniqueItems, isObject, isObjectLike, isNonBlankStri
 
 // Optional checkpoint installation and runtime recovery facts.
 export type { CheckpointFact, CheckpointInstallation, CheckpointWriter, CheckpointRestoration } from '@weiliang0121/capix-invocation';
+export { inspectCheckpointChild, type CheckpointChildInspection } from '@weiliang0121/capix-invocation';

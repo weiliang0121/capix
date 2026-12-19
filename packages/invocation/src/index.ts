@@ -36,6 +36,7 @@ export { ObservationError } from './observation/error.js';
 export type { CheckpointInstallation, CheckpointRestoration, CheckpointWriter, CheckpointFact, CheckpointSaveReferences, InvocationCheckpointSelection, InvocationCheckpointOccurrence } from './checkpoint/contract.js';
 export type { InvocationCheckpointWork, CheckpointBinding, CheckpointChildBinding, CheckpointReferenceSlot } from './checkpoint/work.js';
 export { prepareCheckpointRestoration } from './checkpoint/restoration.js';
+export { inspectCheckpointChild, type CheckpointChildInspection } from './checkpoint/children.js';
 export { captureCheckpointContinuation, restoreCheckpointContinuation, type CheckpointContinuationFact } from './checkpoint/continuation.js';
 export { checkpointChildBinding, checkpointReceptionBinding, decodeCheckpointReception, decodeCheckpointHandledReception, checkCheckpointReferences, decodeCheckpointFrame, decodeCheckpointDiagnostic, type DecodedCheckpointReception, type DecodedCheckpointHandledReception, type DecodedCheckpointChild, type DecodedCheckpointFrame } from './checkpoint/facts.js';
 

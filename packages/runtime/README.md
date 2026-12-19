@@ -17,6 +17,8 @@ npm install @weiliang0121/capix-runtime
 
 ## 用法
 
+根入口的 [`inspectCheckpointChild`](https://github.com/weiliang0121/capix/blob/main/docs/checkpoints.md#接管前核对子调用) 按父镜像、准确引用和可选子记录区分原返回、开放候选、成功交付与阻断原因。只读检查不会启动子调用。
+
 从 Runtime 根入口导入 `Runner` 和 `Resources`，用 `new Runner(scene, resources).build()` 固定场景配置、成员与资源接线，再用 `await runner.run(input)` 发起一次独立调用并等待最终结果。字典示例把 `'hello'` 翻译为 `'你好'`，未登记的词原样返回。[字典资源工厂](https://github.com/weiliang0121/capix/blob/main/examples/dictionary.mjs) · [Runner 示例](https://github.com/weiliang0121/capix/blob/main/examples/runner.mjs)
 
 `build()` 返回同一个 Runner。按次资源捕获和 Invocation 建立在 `run()` 中发生。运行期间可通过 `runner.isRunning` 查询占用状态；运行结果在调用退出和收尾完成后交付。运行观测使用 `@weiliang0121/capix-invocation/events` 的进度词汇；可选记录预设通过 Runner 的 `observations` 安装。
