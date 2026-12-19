@@ -35,6 +35,7 @@ export { ObservationError } from './observation/error.js';
 // Live checkpoint adaptation; immutable images and stores come from @weiliang0121/capix-checkpoint.
 export type { CheckpointInstallation, CheckpointRestoration, CheckpointWriter, CheckpointFact, CheckpointSaveReferences, InvocationCheckpointSelection, InvocationCheckpointOccurrence } from './checkpoint/contract.js';
 export type { InvocationCheckpointWork, CheckpointBinding, CheckpointChildBinding, CheckpointReferenceSlot } from './checkpoint/work.js';
+export { checkCheckpointWork, CheckpointDeclarationError, type CheckpointDeclarationStage } from './checkpoint/inspection.js';
 export { prepareCheckpointRestoration } from './checkpoint/restoration.js';
 export { inspectCheckpointChild, type CheckpointChildInspection } from './checkpoint/children.js';
 export { captureCheckpointContinuation, restoreCheckpointContinuation, type CheckpointContinuationFact } from './checkpoint/continuation.js';

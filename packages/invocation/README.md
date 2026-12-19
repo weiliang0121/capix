@@ -19,6 +19,8 @@ Node 条件入口通过共享的异步上下文，在并发和嵌套接纳中识
 
 ## 用法
 
+已持有绑定的 `InvocationCheckpointWork` 时，可通过 `checkCheckpointWork(work, kind, image, expectedOwner)` 只读核对单份镜像。常规宿主使用 Runtime 的 [`checkCheckpointDeclaration`](https://github.com/weiliang0121/capix/blob/main/docs/checkpoints.md#接管前核对声明) 从受信结构取得绑定和种类。
+
 根入口的 [`inspectCheckpointChild`](https://github.com/weiliang0121/capix/blob/main/docs/checkpoints.md#接管前核对子调用) 按父镜像、准确引用和可选子记录区分原返回、开放候选、成功交付与阻断原因。只读检查不会启动子调用。
 
 [调用退出示例](https://github.com/weiliang0121/capix/blob/main/examples/invocation-exit.mjs) 组合 CallableContext、Invocation 与检查点存储，验证迟到的资源结果、关闭故障和最终交付。在仓库根目录构建后运行 `node examples/invocation-exit.mjs`。

@@ -11,6 +11,14 @@ import { installCallableConstruction, type BuiltCallable, type CallableConstruct
 import type { CallableBuildPlan } from '../binding/callable.js';
 import type { InvocationCapabilities } from '../construction/capabilities.js';
 
+/** Static binding only, without reserving the structure or installing any call capabilities. */
+export function bindDeclaration(node: ResolvedCallable): CallableConstruction['binding'] {
+  const children = new BoundChildren(node.members, node.declaration.names);
+  const composite = node.declaration.members !== undefined;
+  const work = new InvocationWorkBinding<any, any, CallableContext<any, any, object>, object, any>(node.declaration, children, composite);
+  return Object.freeze({ definition: node.definition, declaration: node.declaration, observations: node.observations, children, composite, deps: node.deps, supply: node.supply, refinements: node.refinements, work });
+}
+
 /** Keep preparation and publication together: a failed build exposes no runnable subtree. */
 export function installCallable<Structure extends AnyCallable, Options>(structure: Structure, capabilities: InvocationCapabilities, resolve: () => CallableBuildPlan<Structure, Options>): BuiltCallable<Structure, Options> {
   const tree = checkTree(structure);
@@ -24,10 +32,8 @@ export function installCallable<Structure extends AnyCallable, Options>(structur
     const prepare = (node: ResolvedCallable): void => {
       if (!reserved.delete(node.definition)) throw new Error('Callable membership changed while building');
       for (const member of node.members) if (structureParent(member.definition) !== node.definition) throw new Error('Callable membership changed while building');
-      const children = new BoundChildren(node.members, node.declaration.names);
-      const composite = node.declaration.members !== undefined;
-      const work = new InvocationWorkBinding<any, any, CallableContext<any, any, object>, object, any>(node.declaration, children, composite);
-      const binding = Object.freeze({ definition: node.definition, declaration: node.declaration, observations: node.observations, children, composite, deps: node.deps, supply: node.supply, refinements: node.refinements, work });
+      const binding = bindDeclaration(node);
+      const { composite } = binding;
       const fields: PropertyDescriptorMap = {};
       for (const [key, value] of Object.entries(node.declaration)) {
         if (key === 'kind' || key === 'members' || key === 'names') continue;

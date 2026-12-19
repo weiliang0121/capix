@@ -16,6 +16,7 @@ import { checkpointDataEqual, runCheckpointCheck } from './data.js';
 import type { DecodedCheckpointFrame } from './facts.js';
 import { decodeCheckpointChild, resolveCheckpointChild } from './children.js';
 import { checkpointChildBinding, checkCheckpointReferences, decodeCheckpointFrame } from './facts.js';
+import { checkCheckpointInputs, checkSavedPoint, incompatibleCheckpoint } from './inspection.js';
 import { restoreCheckpointContinuation } from './continuation.js';
 import { CheckpointObservation } from './observation.js';
 import { CheckpointSelectionState } from './selection.js';
@@ -62,8 +63,9 @@ export class InvocationCheckpoint<Input, Output, Context extends InvocationConte
       this.#revision = this.#restore.revision;
       this.#checkpointId = this.#restore.image.id;
       const image = this.#restore.image;
-      if (!work || image.formatVersion !== 6 || this.#restore.delivery || image.contract.key !== work.key || image.contract.version !== work.version || !isEqual(image.frame.owner, invocation.identity) || image.frame.round !== 1 || image.frame.continuation !== undefined || !work.points[image.point]) throw new Error('Incompatible checkpoint continuation');
-      if (invocation.context.progress.round !== image.frame.round || !checkpointDataEqual(cloneCheckpointValue(work.input.encode(invocation.context.currentInput)), image.frame.currentInput) || !checkpointDataEqual(cloneCheckpointValue(work.input.encode(invocation.context.input)), image.frame.input)) throw new Error('Checkpoint input changed during binding');
+      if (!work || this.#restore.delivery || incompatibleCheckpoint(work, image, invocation.identity)) throw new Error('Incompatible checkpoint continuation');
+      if (invocation.context.progress.round !== image.frame.round) throw new Error('Checkpoint input changed during binding');
+      checkCheckpointInputs(work, image, invocation.context.input, invocation.context.currentInput);
       if (!isEqual(invocation.context.continuation, restoreCheckpointContinuation(image.frame))) throw new Error('Checkpoint continuation changed during binding');
       checkCheckpointReferences(image.frame, image.references, work.points[image.point]!.references);
       const children = image.frame.children.map((child) => decodeCheckpointChild(child, checkpointChildBinding(child, work.children), signal, work.receptions));
@@ -152,10 +154,7 @@ export class InvocationCheckpoint<Input, Output, Context extends InvocationConte
       const actual = checkpointHeadCommit(cloneCheckpointHead(current));
       if (!actual || !checkpointDataEqual(actual.references, this.#restoredSelectionBasis.references) || !checkpointDataEqual(actual.selectedSelections ?? [], this.#restoredSelectionBasis.snapshots)) throw new Error('Checkpoint selection publication changed before continuation');
     }
-    const point = this.work!.points[image.point]!;
-    const decoded = decodeCheckpointFrame(image.frame, this.work!, this.work!.children, this.work!.receptions);
-    checkCheckpointReferences(image.frame, image.references, point.references);
-    this.invocation.children.readFacts(() => runCheckpointCheck(() => point.check?.(image.frame, stableValue(point.state.decode(image.state)), image.references, decoded)));
+    checkSavedPoint(this.work!, image, (read) => this.invocation.children.readFacts(read));
     this.emit({ kind: 'installed', checkpointId: image.id, point: image.point, frame: image.frame });
     this.#ready = true;
   }

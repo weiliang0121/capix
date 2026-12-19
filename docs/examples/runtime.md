@@ -53,3 +53,13 @@ node examples/invocation-exit.mjs
 ```
 
 <<< ../../examples/invocation-exit.mjs{js}
+
+## 接管前核对检查点
+
+用同一个 Scene 和写入 Node 分别模拟四个中断窗口。父已记录返回时只重新接纳，子已保存回执时只读找回，缺子记录时保留现场，根已完成时只补发一次。例中的委托、版本和回执由宿主核对。每组都断言没有重复写入。[检查范围](../checkpoints.md#接管前核对声明)
+
+```sh
+node examples/checkpoint-inspection.mjs
+```
+
+<<< ../../examples/checkpoint-inspection.mjs{js}
