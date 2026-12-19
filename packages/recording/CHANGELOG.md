@@ -1,5 +1,14 @@
 # @weiliang0121/capix-recording
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [0d4439d]
+- Updated dependencies [0833b7a]
+  - @weiliang0121/capix-invocation@0.9.0
+  - @weiliang0121/capix-runtime@0.9.0
+
 ## 0.1.1
 
 ### Patch Changes
