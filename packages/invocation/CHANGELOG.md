@@ -1,5 +1,12 @@
 # @weiliang0121/capix-invocation
 
+## 0.9.0
+
+### Minor Changes
+
+- 0d4439d: 新增 `inspectCheckpointChild(parentImage, ref, childHead?)`，按准确引用只读核对父子记录。可区分父层已返回、开放候选、已有交付、缺失、不匹配、无效、失败和取消。判定复用正式子恢复逻辑，不启动调用，也不改变 Frame v6 或 Store。
+- 0833b7a: 新增只读检查点声明核验。Runtime 的 `checkCheckpointDeclaration` 与正式恢复共用固定声明、输入、引用、接纳和同步作者检查，Invocation 提供底层 `checkCheckpointWork`。失败可按 `CheckpointDeclarationError.stage` 区分。核验不会启动运行、授予续接资格或替代最新记录复核。
+
 ## 0.8.1
 
 ### Patch Changes
