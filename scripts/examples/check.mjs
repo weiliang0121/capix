@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const entries = ['dictionary', 'entities', 'invocation-exit', 'notes-assistant', 'parallel-review', 'presets', 'records', 'runner-output', 'runner', 'tool', 'tool-calls', 'view-membership', 'view'];
+const entries = ['checkpoint-inspection', 'dictionary', 'entities', 'invocation-exit', 'notes-assistant', 'parallel-review', 'presets', 'records', 'runner-output', 'runner', 'tool', 'tool-calls', 'view-membership', 'view'];
 const files = (await readdir(new URL('../../examples/', import.meta.url))).filter((name) => name.endsWith('.mjs')).sort();
 assert.deepEqual(files, entries.map((name) => `${name}.mjs`).sort(), 'Every public example entry must have a real execution check');
 for (const entry of entries) {

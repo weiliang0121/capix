@@ -174,6 +174,16 @@ const coldStore = new MemoryCheckpointStore();
 const coldImage = cloneCheckpointHead(structuredClone(saved)).image;
 coldStore.save(coldImage, 0);
 const restored = checkpointRunner(coldStore);
+const expectedOwner = { kind: 'scene', contextId: saved.image.frame.owner.contextId };
+assert.equal(runtime.checkCheckpointDeclaration(restored.scene, coldImage, expectedOwner), undefined);
+assert.throws(
+  () => runtime.checkCheckpointDeclaration(restored.scene, coldImage, { ...expectedOwner, contextId: 'unrelated' }),
+  (error) => error instanceof runtime.CheckpointDeclarationError && error.stage === 'owner',
+);
+assert.equal(runtime.inspectCheckpointChild, invocation.inspectCheckpointChild);
+const absent = { parentContextId: expectedOwner.contextId, contextId: 'not-a-child', order: 0, parentRound: 1, target: { position: 0 } };
+assert.equal(runtime.inspectCheckpointChild(coldImage, absent).kind, 'invalid-reference');
+assert.equal(resumeRuns, 0);
 const restoredEvents = [];
 restored.output.subscribe({ receive: (event) => void restoredEvents.push(event) });
 assert.deepEqual(await restored.resume(coldImage.frame.owner.contextId), { answer: 'saved:hello' });

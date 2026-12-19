@@ -17,6 +17,7 @@ node examples/notes-assistant.mjs
 ## 源码入口
 
 - [字典资源工厂](dictionary.mjs)、[Runner](runner.mjs)：结构、资源与装配的最小起点。
+- [检查点核验](checkpoint-inspection.mjs) 在接管前区分可重新接纳的返回、可只读续接的写入、缺失记录和已有交付。
 - [预设工厂](presets.mjs)：Sequence／Dynamic 的结构组合。
 - [多 Agent 并行审阅](parallel-review.mjs)：同一审阅成员按模块并发读取受限材料，协调者按输入顺序收齐发现，再请求一次模型复核。执行 `node examples/parallel-review.mjs api` 可以只审阅一个模块。
 - [Tool Call](tool-calls.mjs) 由普通 Group 预检整批提议，再决定是否启动成员。

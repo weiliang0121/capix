@@ -20,9 +20,14 @@ export interface CallableConstruction {
 const construction = Symbol('callable-construction');
 type Constructed = AnyCallable & { readonly [construction]: CallableConstruction };
 
+export function installedConstruction(structure: AnyCallable): CallableConstruction | undefined {
+  return Object.hasOwn(structure, construction) ? (structure as Constructed)[construction] : undefined;
+}
+
 export function callableConstruction(structure: AnyCallable): CallableConstruction {
-  if (!Object.hasOwn(structure, construction)) throw new Error('Callable structure has not been built');
-  return (structure as Constructed)[construction];
+  const installed = installedConstruction(structure);
+  if (!installed) throw new Error('Callable structure has not been built');
+  return installed;
 }
 
 export function installCallableConstruction(structure: AnyCallable, value: CallableConstruction): void {

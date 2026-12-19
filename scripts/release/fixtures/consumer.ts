@@ -9,7 +9,7 @@ import { Resource, ResourceOffer, type ResourceOperation } from '@weiliang0121/c
 import { receiveOperation, type OperationOptions } from '@weiliang0121/capix-resources/operation';
 import { Scene, Group, defineNode, checkpointPoint } from '@weiliang0121/capix-structure';
 import { assertStructureConfigurable } from '@weiliang0121/capix-structure/construction';
-import { Runner, Resources, type RunnerOutputEvent } from '@weiliang0121/capix-runtime';
+import { Runner, Resources, checkCheckpointDeclaration, inspectCheckpointChild, type CheckpointChildInspection, type RunnerOutputEvent } from '@weiliang0121/capix-runtime';
 import { CallableBuilder, type InvocationCapabilities } from '@weiliang0121/capix-runtime/construction';
 import { invocationRecording } from '@weiliang0121/capix-recording';
 import { z } from 'zod';
@@ -17,7 +17,7 @@ import { Tool, type ToolMember, type ToolRequestContext, type ToolContextPrepara
 import { prepareToolCalls } from '@weiliang0121/capix-tool/calls';
 import { FactType } from '@weiliang0121/capix-changes';
 import type { ResourceEventConsumer } from '@weiliang0121/capix-resources';
-import { MemoryCheckpointStore } from '@weiliang0121/capix-checkpoint';
+import { MemoryCheckpointStore, type CheckpointImage, type CheckpointReference } from '@weiliang0121/capix-checkpoint';
 import * as memory from '@weiliang0121/capix-memory';
 import { View, createViewSource, openView, type ViewAccess } from '@weiliang0121/capix-view';
 import { AnthropicMessagesProvider, ChatCompletionsProvider, GeminiGenerateContentProvider, OpenAIResponsesProvider, modelReplyUsage, type OpenAIResponsesConfiguration, type ModelControls, type ModelProtocolDiagnostic, type ModelRequest } from '@weiliang0121/capix-model-provider';
@@ -107,6 +107,14 @@ const checkpointScene = new Scene<string, string>({
   },
 });
 const store = new MemoryCheckpointStore();
+function inspectSaved(image: CheckpointImage, ref: CheckpointReference, contextId: string) {
+  checkCheckpointDeclaration(checkpointScene, image, { contextId, kind: 'scene' });
+  const result: CheckpointChildInspection = inspectCheckpointChild(image, ref, store.read(ref.contextId));
+  if (result.kind === 'delivery') return result.delivery.output;
+  if (result.kind === 'continuation') return result.image.point;
+  return result.kind;
+}
+void inspectSaved;
 const capabilities: InvocationCapabilities = { checkpoints: { store } };
 assertStructureConfigurable(checkpointScene);
 const builder = new CallableBuilder(capabilities);

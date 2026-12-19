@@ -76,6 +76,17 @@ CP 保存或最终交付落盘失败不属于可由业务 `result.failed` 处理
 
 若 Group 交付的是后代 Node 的失败，直接关系仍属于 Group，失败诊断保留真实 Node 的 `failure.contextId`。该诊断 ID 只解释来源，不能作为父层直接子引用；`refs`、接收契约和恢复目标仍按完整直接关系精确核对。闭包不会被持久化：业务必须注册明确的点和续接处理，并在保存点之后使用已保存事实推进。
 
+## 接管前核对声明
+
+宿主有时要在转移运行权前判断历史记录能否由当前结构解释。用 `@weiliang0121/capix-runtime` 的 `checkCheckpointDeclaration(definition, image, expectedOwner)` 检查一份固定镜像。传入受信的 Scene、Group 或 Node，以及从运行登记或已核对的父关系取得的预期身份。直接把待查镜像中的 owner 当作预期身份会失去独立的归属检查。
+
+- 未构建的结构只做静态声明绑定，检查完成后仍可配置并构建。已构建的结构使用原绑定。检查不锁定结构、不建立调用、不捕获资源、不发送运行观测，也不访问 Store。
+- 成功时同步返回 `void`。当前入口只接收 Frame v6 的第一轮执行镜像。输入须经声明 codec 往返，引用必须匹配成员位置与槽位。已返回、已接纳及失败后已处理的事实按声明解码，最后在同步查询窗口调用一次 `point.check`。检查结束后查询失效。作者提供的 codec 和检查须保持纯净、同步，框架无法隔离闭包的外部效果。
+- 失败抛出 `CheckpointDeclarationError`，错误码为 `CHECKPOINT_DECLARATION_INVALID`。按 `stage` 区分声明绑定 `declaration`、镜像格式与自洽性 `image`、归属 `owner`、契约 `contract`、保存点 `point`、输入往返 `input`、引用槽 `references`、子关系与接纳解码 `frame`、状态解码 `state` 和作者检查 `check`。底层异常保留在 `cause`。正式恢复仍按其原有规则传播故障。
+- 结果只对本次声明和镜像成立。作者需要显式核对业务角色，宿主另查授权、预算、材料、回执和发布去重。正式恢复仍检查占用、当前 Head、修订和持久发布依据。根已有交付时可核对其最后保存的镜像，交付正文另查，不重新启动终态调用。
+
+核对父镜像后，只检查本次需要的子关系。开放候选应再以子声明、返回的 `image` 与父关系的 `child.identity` 调用同一入口。参见[中断与补发示例](examples/runtime.md#接管前核对检查点)。
+
 ## 接管前核对子调用
 
 从 `@weiliang0121/capix-runtime` 或 `@weiliang0121/capix-invocation` 导入 `inspectCheckpointChild(parentImage, ref, childHead?)`。宿主提供固定父镜像和要检查的直接子引用。函数只解释这一条关系，既不读写 Store，也不创建调用。它与 `children.resume` 共用父子关系判定。按 `kind` 处理结果。
